@@ -44,9 +44,10 @@ import {
   gerarTextoWhatsAppRecibo,
 } from "@/lib/recibos";
 import { moeda, dataCurta } from "@/lib/br3";
+import { FORMAS_PAGAMENTO_COMERCIAL_LABEL } from "@/lib/orcamentos-calculos";
 
 const searchSchema = z.object({
-  aba: z.enum(["recibos", "resumo"]).optional().catch(undefined),
+  aba: z.enum(["recibos", "resumo", "vendas_receber"]).optional().catch(undefined),
 });
 
 export const Route = createFileRoute("/_authenticated/financeiro")({
@@ -87,7 +88,9 @@ function Financeiro() {
   const searchParams = Route.useSearch();
   const queryClient = useQueryClient();
 
-  const [abaAtiva, setAbaAtiva] = useState<"recibos" | "resumo">(searchParams.aba || "recibos");
+  const [abaAtiva, setAbaAtiva] = useState<"recibos" | "resumo" | "vendas_receber">(
+    searchParams.aba || "recibos",
+  );
   const [buscaRecibo, setBuscaRecibo] = useState("");
   const [modalNovoReciboAberto, setModalNovoReciboAberto] = useState(false);
   const [reciboParaVisualizar, setReciboParaVisualizar] = useState<ReciboAvulso | null>(null);
@@ -152,10 +155,58 @@ function Financeiro() {
     },
   });
 
+  // Consulta de vendas convertidas de orçamentos e lançamentos de contas a receber
+  const { data: vendasOrcamentos = [] } = useQuery({
+    queryKey: ["financeiro-vendas"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("vendas")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) return [];
+      return data || [];
+    },
+  });
+
+  const { data: contasReceber = [] } = useQuery({
+    queryKey: ["financeiro-contas-receber"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("contas_receber")
+        .select("*")
+        .order("data_vencimento", { ascending: true })
+        .limit(100);
+      if (error) return [];
+      return data || [];
+    },
+  });
+
+  const marcarParcelaPaga = async (contaId: string, valorParcela: number) => {
+    const { error } = await supabase
+      .from("contas_receber")
+      .update({
+        status: "pago",
+        valor_pago: valorParcela,
+        data_pagamento: new Date().toISOString(),
+      })
+      .eq("id", contaId);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Recebimento registrado no Contas a Receber!");
+    await queryClient.invalidateQueries({ queryKey: ["financeiro-contas-receber"] });
+  };
+
   // Métricas financeiras consolidadas
   const totalRecebidoOS = ordensServico
     .filter((o) => o.status === "entregue")
     .reduce((acc, o) => acc + (Number(o.valor_pecas) + Number(o.valor_mao_obra)), 0);
+
+  const totalRecebidoContas = contasReceber
+    .filter((c) => c.status === "pago")
+    .reduce((acc, c) => acc + Number(c.valor_pago || c.valor || 0), 0);
 
   const totalPrevisaoBancada = ordensServico
     .filter(
@@ -165,7 +216,7 @@ function Financeiro() {
     .reduce((acc, o) => acc + (Number(o.valor_pecas) + Number(o.valor_mao_obra)), 0);
 
   const totalRecibosAvulsos = recibos.reduce((acc, r) => acc + (Number(r.valor) || 0), 0);
-  const totalGeralRecebido = totalRecebidoOS + totalRecibosAvulsos;
+  const totalGeralRecebido = totalRecebidoOS + totalRecibosAvulsos + totalRecebidoContas;
 
   // Estado do formulário de novo recibo
   const [formNumero, setFormNumero] = useState("");
@@ -363,6 +414,24 @@ function Financeiro() {
             >
               <TrendingUp className="h-3.5 w-3.5" />
               <span>Faturamento de Ordens</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAbaAtiva("vendas_receber")}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                abaAtiva === "vendas_receber"
+                  ? "bg-primary text-primary-foreground font-bold shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Banknote className="h-3.5 w-3.5" />
+              <span>Vendas & Contas a Receber</span>
+              {contasReceber.filter((c) => c.status === "pendente").length > 0 && (
+                <span className="ml-1 rounded-full bg-black/20 text-current text-[10px] font-bold px-1.5 py-0.2">
+                  {contasReceber.filter((c) => c.status === "pendente").length}
+                </span>
+              )}
             </button>
           </div>
 
@@ -616,6 +685,118 @@ function Financeiro() {
                         </div>
                       );
                     })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* CONTEÚDO DA ABA 3: VENDAS DE ORÇAMENTOS & CONTAS A RECEBER                */}
+        {/* ========================================================================= */}
+        {abaAtiva === "vendas_receber" && (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-foreground">
+                    Vendas Originadas de Orçamentos ({vendasOrcamentos.length})
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Registros criados automaticamente ao converter orçamentos aprovados em venda.
+                  </p>
+                </div>
+                <Button asChild variant="outline" size="sm" className="text-xs">
+                  <Link to="/orcamentos">Ir para Orçamentos →</Link>
+                </Button>
+              </div>
+
+              {vendasOrcamentos.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4 text-center">
+                  Nenhuma venda originada de orçamento convertida ainda.
+                </p>
+              ) : (
+                <div className="divide-y divide-border border-t border-border">
+                  {vendasOrcamentos.map((v) => (
+                    <div
+                      key={v.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <span className="font-mono font-bold text-primary mr-2">{v.numero}</span>
+                        <span className="font-semibold text-foreground">{v.cliente_nome}</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {FORMAS_PAGAMENTO_COMERCIAL_LABEL[v.forma_pagamento]} ·{" "}
+                          {v.estoque_baixado ? "Estoque baixado" : "Sem baixa automática"}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono font-bold text-foreground">
+                          {moeda(v.valor_total)}
+                        </span>
+                        {v.orcamento_id && (
+                          <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
+                            <Link to="/orcamentos/$id" params={{ id: v.orcamento_id }}>
+                              Ver Orçamento
+                            </Link>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-border bg-card p-5 space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-foreground">
+                  Lançamentos de Contas a Receber ({contasReceber.length})
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  Parcelas e entradas geradas por orçamentos convertidos em venda ou OS.
+                </p>
+              </div>
+
+              {contasReceber.length === 0 ? (
+                <p className="text-xs text-muted-foreground py-4 text-center">
+                  Nenhum lançamento de contas a receber registrado.
+                </p>
+              ) : (
+                <div className="divide-y divide-border border-t border-border">
+                  {contasReceber.map((cr) => (
+                    <div
+                      key={cr.id}
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-foreground">{cr.descricao}</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {cr.cliente_nome} · Vencimento: {dataCurta(cr.data_vencimento)} ·{" "}
+                          {FORMAS_PAGAMENTO_COMERCIAL_LABEL[cr.forma_pagamento]}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-foreground">
+                          {moeda(cr.valor)}
+                        </span>
+                        {cr.status === "pago" ? (
+                          <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                            Pago
+                          </span>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => marcarParcelaPaga(cr.id, Number(cr.valor))}
+                            className="h-7 text-[11px] bg-emerald-600 hover:bg-emerald-500 text-white"
+                          >
+                            Baixar / Receber
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
