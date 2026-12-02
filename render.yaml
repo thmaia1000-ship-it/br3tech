@@ -1,30 +1,28 @@
-# render.yaml – Render.com deployment configuration
+# render.yaml – Render.com Blueprint (100% Web + PostgreSQL no Render)
 # URL atribuída automaticamente pelo Render: https://br3tech.onrender.com
-# Define o nome do serviço como "br3tech" para gerar o subdomínio br3tech.onrender.com
+
+databases:
+  # Banco PostgreSQL gerenciado no mesmo painel do Render (sem depender de terceiros).
+  # Observação: no plano free do Render o banco expira após 30 dias; use "basic-256mb" (ou faça backup JSON em /usuarios) para retenção contínua.
+  - name: br3tech-db
+    databaseName: br3tech
+    user: br3tech_user
+    plan: free
+    region: oregon
 
 services:
   - type: web
     name: br3tech
     env: docker
-    # Render provides the $PORT environment variable at runtime.
-    # Our Dockerfile already reads PORT from the environment and binds to 0.0.0.0.
-    # No additional build command needed because Dockerfile handles the build.
-    # If you need to rebuild the Nitro output inside the image, the Dockerfile does it.
-    # The start command is defined in the Dockerfile CMD.
-    # Optional health check – Render will ping the root path.
-    healthCheckPath: "/"
-    # Optional: specify the region (render.com default is us-east) – you can change as needed.
+    healthCheckPath: "/api/health"
     region: oregon
-    # If you want to expose any environment variables (e.g., Supabase keys), add them here:
     envVars:
-      - key: VITE_SUPABASE_URL
-        value: "https://wfugtqltzfmisynurfil.supabase.co"
-      - key: VITE_SUPABASE_ANON_KEY
-        value: "sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd"
-      - key: VITE_SUPABASE_PUBLISHABLE_KEY
-        value: "sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd"
-      - key: VITE_SUPABASE_PROJECT_ID
-        value: "wfugtqltzfmisynurfil"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: br3tech-db
+          property: connectionString
+      - key: AUTH_SECRET
+        generateValue: true
       - key: NODE_ENV
         value: "production"
       - key: NITRO_PRESET

@@ -20,11 +20,11 @@ import {
   FileSignature,
   PenTool,
   CheckCircle2,
+  Download,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { createClient } from "@supabase/supabase-js";
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -32,10 +32,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ModalConfigurarAssinatura } from "@/components/ModalConfigurarAssinatura";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch, getCurrentUser } from "@/lib/api-client";
 import { dataCurta, linkWhatsApp } from "@/lib/br3";
 import { listarTodasAssinaturas } from "@/lib/assinatura-usuario";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database } from "@/types/database";
 
 export const Route = createFileRoute("/_authenticated/usuarios")({
   ssr: false,
@@ -57,6 +57,19 @@ export const Route = createFileRoute("/_authenticated/usuarios")({
 });
 
 type AppRole = Database["public"]["Enums"]["app_role"];
+
+interface UsuarioListaItem {
+  id: string;
+  nome: string;
+  email: string;
+  role: AppRole;
+  telefone: string | null;
+  ativo: boolean;
+  assinatura_digital: string | null;
+  assinatura_atualizada_em: string | null;
+  assinatura_tipo: string | null;
+  created_at: string;
+}
 
 const ROLE_LABELS: Record<AppRole, { label: string; class: string; icon: typeof ShieldCheck }> = {
   admin: {
@@ -106,7 +119,7 @@ function AdministracaoUsuarios() {
   const [usuarioAssinatura, setUsuarioAssinatura] = useState<{
     id: string;
     nome: string;
-    cargo?: string;
+    cargo?: string | undefined;
   } | null>(null);
   const [mapaAssinaturas, setMapaAssinaturas] = useState<Record<string, any>>(() =>
     listarTodasAssinaturas(),
@@ -128,39 +141,22 @@ function AdministracaoUsuarios() {
     email: string;
     senha: string;
     papel: AppRole;
-    telefone?: string;
+    telefone?: string | undefined;
   } | null>(null);
 
   // Consulta usuários e papéis
-  const { data: usuarios, isLoading } = useQuery({
+  const { data: usuarios, isLoading } = useQuery<UsuarioListaItem[]>({
     queryKey: ["admin-usuarios"],
     queryFn: async () => {
-      const [perfisResp, papeisResp] = await Promise.all([
-        supabase.from("profiles").select("*").order("nome"),
-        supabase.from("user_roles").select("*"),
-      ]);
-
-      if (perfisResp.error) throw perfisResp.error;
-
-      const papeisMap: Record<string, AppRole> = {};
-      if (papeisResp.data) {
-        for (const r of papeisResp.data) {
-          papeisMap[r.user_id] = r.role;
-        }
-      }
-
-      return (perfisResp.data || []).map((p) => ({
-        ...p,
-        role: papeisMap[p.id] || ("tecnico" as AppRole),
-      }));
+      const res = await apiFetch<{ usuarios: UsuarioListaItem[] }>("/api/usuarios");
+      return res.usuarios || [];
     },
   });
 
   const { data: usuarioAtual } = useQuery({
     queryKey: ["usuario-atual"],
     queryFn: async () => {
-      const { data } = await supabase.auth.getUser();
-      return data.user;
+      return await getCurrentUser();
     },
   });
 
@@ -190,52 +186,17 @@ function AdministracaoUsuarios() {
 
     setSalvando(true);
     try {
-      const SUPABASE_URL =
-        import.meta.env["VITE_SUPABASE_URL"] || "https://wfugtqltzfmisynurfil.supabase.co";
-      const SUPABASE_KEY =
-        import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
-        import.meta.env["VITE_SUPABASE_ANON_KEY"] ||
-        "sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd";
-
-      // Instância secundária isolada para NÃO desconectar o admin logado
-      const tempClient = createClient(SUPABASE_URL, SUPABASE_KEY, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-          detectSessionInUrl: false,
+      await apiFetch("/api/usuarios", {
+        method: "POST",
+        json: {
+          nome: nomeOk.data,
+          email: emailOk.data,
+          senha: senhaOk.data,
+          role: papel,
+          telefone: telefone.trim() || null,
+          ativo: true,
         },
       });
-
-      const { data: signUpData, error: signUpError } = await tempClient.auth.signUp({
-        email: emailOk.data,
-        password: senhaOk.data,
-        options: {
-          data: {
-            nome: nomeOk.data,
-            telefone: telefone.trim() || null,
-            role: papel,
-          },
-        },
-      });
-
-      if (signUpError) {
-        throw new Error(signUpError.message);
-      }
-
-      if (signUpData.user) {
-        // Assegura atribuição correta do papel em user_roles
-        try {
-          await supabase.from("user_roles").upsert(
-            {
-              user_id: signUpData.user.id,
-              role: papel,
-            },
-            { onConflict: "user_id,role" },
-          );
-        } catch {
-          // Trigger handle_new_user já cuida se configurado
-        }
-      }
 
       setCredenciaisCriadas({
         nome: nomeOk.data,
@@ -261,11 +222,10 @@ function AdministracaoUsuarios() {
     }
 
     try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({ ativo: !statusAtual })
-        .eq("id", userId);
-      if (error) throw error;
+      await apiFetch(`/api/usuarios/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        json: { ativo: !statusAtual },
+      });
 
       toast.success(
         `Usuário ${nomeUser} foi ${!statusAtual ? "ativado" : "desativado"} com sucesso.`,
@@ -278,10 +238,10 @@ function AdministracaoUsuarios() {
 
   async function alterarPapel(userId: string, novoPapel: AppRole, nomeUser: string) {
     try {
-      const { error } = await supabase
-        .from("user_roles")
-        .upsert({ user_id: userId, role: novoPapel }, { onConflict: "user_id,role" });
-      if (error) throw error;
+      await apiFetch(`/api/usuarios/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        json: { role: novoPapel },
+      });
 
       toast.success(`Papel de ${nomeUser} atualizado para ${ROLE_LABELS[novoPapel].label}.`);
       await queryClient.invalidateQueries({ queryKey: ["admin-usuarios"] });
@@ -290,15 +250,40 @@ function AdministracaoUsuarios() {
     }
   }
 
-  async function enviarRedefinicaoSenha(emailUser: string, nomeUser: string) {
+  async function enviarRedefinicaoSenha(userId: string, emailUser: string, nomeUser: string) {
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(emailUser, {
-        redirectTo: `${window.location.origin}/redefinir-senha`,
-      });
-      if (error) throw error;
-      toast.success(`Link de redefinição de senha enviado para ${emailUser} (${nomeUser}).`);
+      const res = await apiFetch<{ resetPath: string; expiraEmMinutos: number }>(
+        `/api/usuarios/${encodeURIComponent(userId)}/reset-link`,
+        { method: "POST" },
+      );
+      const linkCompleto = `${window.location.origin}${res.resetPath}`;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(linkCompleto).catch(() => {});
+      }
+      toast.success(
+        `Link de redefinição gerado para ${nomeUser} (${emailUser}) e copiado para a área de transferência (válido por ${res.expiraEmMinutos} min).`,
+        { duration: 8000 },
+      );
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao enviar e-mail de redefinição.");
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar link de redefinição.");
+    }
+  }
+
+  async function baixarBackupCompleto() {
+    try {
+      const data = await apiFetch<Record<string, unknown>>("/api/admin/backup-json");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `br3tech-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Backup completo do banco PostgreSQL baixado em JSON!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível gerar o backup.");
     }
   }
 
@@ -319,9 +304,20 @@ function AdministracaoUsuarios() {
     <AppShell
       title="Administração de Usuários"
       actions={
-        <Button onClick={abrirModalNovo} className="gap-2 shadow-sm">
-          <UserPlus className="h-4 w-4" /> Novo Usuário
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={baixarBackupCompleto}
+            className="gap-2"
+            title="Exportar cópia completa dos dados do PostgreSQL em JSON"
+          >
+            <Download className="h-4 w-4" /> Backup JSON
+          </Button>
+          <Button onClick={abrirModalNovo} className="gap-2 shadow-sm">
+            <UserPlus className="h-4 w-4" /> Novo Usuário
+          </Button>
+        </div>
       }
     >
       <div className="space-y-6">
@@ -385,7 +381,7 @@ function AdministracaoUsuarios() {
                   setUsuarioAssinatura({
                     id: usuarioAtual.id,
                     nome:
-                      usuarioAtual.user_metadata?.nome ||
+                      usuarioAtual.nome ||
                       usuarioAtual.email?.split("@")[0] ||
                       "Meu Perfil",
                     cargo: "Administrador / Técnico",
@@ -557,9 +553,9 @@ function AdministracaoUsuarios() {
                               type="button"
                               variant="ghost"
                               size="sm"
-                              onClick={() => enviarRedefinicaoSenha(u.email, u.nome)}
+                              onClick={() => enviarRedefinicaoSenha(u.id, u.email, u.nome)}
                               className="h-7 px-2 text-xs gap-1 text-muted-foreground hover:text-foreground"
-                              title="Enviar e-mail para o colaborador redefinir sua senha"
+                              title="Gerar e copiar link temporário para o colaborador redefinir sua senha"
                             >
                               <KeyRound className="h-3.5 w-3.5" /> Senha
                             </Button>
@@ -833,7 +829,7 @@ function AdministracaoUsuarios() {
           onFechar={() => setUsuarioAssinatura(null)}
           userId={usuarioAssinatura.id}
           userNome={usuarioAssinatura.nome}
-          userCargo={usuarioAssinatura.cargo}
+          {...(usuarioAssinatura.cargo ? { userCargo: usuarioAssinatura.cargo } : {})}
           onSalvo={() => {
             setMapaAssinaturas(listarTodasAssinaturas());
           }}

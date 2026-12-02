@@ -53,7 +53,7 @@ import {
 import { moeda, linkWhatsApp } from "@/lib/br3";
 import { ReciboImpressoModal } from "@/components/ReciboImpressoModal";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { getQrLoginToken } from "@/lib/api-client";
 
 interface ModalEncerramentoOSProps {
   aberto: boolean;
@@ -118,22 +118,19 @@ export function ModalEncerramentoOS({
   const [nomeUsuarioLogado, setNomeUsuarioLogado] = useState("BR3 Tech");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setSessionAuth({
-          access_token: data.session.access_token,
-          refresh_token: data.session.refresh_token,
-        });
-        supabase
-          .from("profiles")
-          .select("nome")
-          .eq("id", data.session.user.id)
-          .maybeSingle()
-          .then(({ data: prof }) => {
-            if (prof?.nome) setNomeUsuarioLogado(prof.nome);
+    getQrLoginToken()
+      .then(({ token, nome }) => {
+        if (token) {
+          setSessionAuth({
+            access_token: token,
+            refresh_token: "qr",
           });
-      }
-    });
+        }
+        if (nome) {
+          setNomeUsuarioLogado(nome);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Controle de abas do modal: Checklist -> Faturamento -> Conclusão/Recibo

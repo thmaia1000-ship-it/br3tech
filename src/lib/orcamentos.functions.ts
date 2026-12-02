@@ -1,124 +1,127 @@
 import { z } from "zod";
-import { supabase } from "@/integrations/supabase/client";
-import { OS_STATUS } from "@/lib/br3";
+import { apiFetch } from "@/lib/api-client";
+import type { OsStatus } from "@/lib/br3";
 import {
   condicaoComercialModeloSchema,
   empresaConfigSchema,
   orcamentoInputSchema,
-  ORCAMENTO_STATUS_LIST,
+  type OrcamentoStatus,
 } from "@/lib/orcamentos-calculos";
-import {
-  alterarStatusOrcamentoServer,
-  cadastrarServicoCatalogoServer,
-  converterOrcamentoEmOSServer,
-  converterOrcamentoEmVendaServer,
-  duplicarOrcamentoServer,
-  excluirModeloCondicaoComercialServer,
-  excluirOrcamentoServer,
-  gerarTokenCompartilhamentoServer,
-  listarOrcamentosDashboardServer,
-  marcarNotificacaoOrcamentoLidaServer,
-  obterDadosFormularioOrcamentoServer,
-  obterOrcamentoDetalheServer,
-  obterOrcamentoPublicoServer,
-  responderOrcamentoPublicoServer,
-  revogarTokenCompartilhamentoServer,
-  salvarEmpresaConfigServer,
-  salvarModeloCondicaoComercialServer,
-  salvarOrcamentoServer,
-} from "@/lib/orcamentos-service";
+import type {
+  FiltrosListagemOrcamentos,
+  OrcamentoPublicoResponse,
+} from "@/lib/orcamentos-types";
+import type {
+  alterarStatusOrcamentoDb,
+  cadastrarServicoCatalogoDb,
+  converterOrcamentoEmOsDb,
+  converterOrcamentoEmVendaDb,
+  duplicarOrcamentoDb,
+  excluirModeloCondicaoDb,
+  excluirOrcamentoDb,
+  gerarTokenCompartilhamentoDb,
+  listarOrcamentosDashboardDb,
+  marcarNotificacaoOrcamentoLidaDb,
+  obterDadosFormularioOrcamentoDb,
+  obterOrcamentoDetalheDb,
+  responderOrcamentoPublicoDb,
+  revogarTokenCompartilhamentoDb,
+  salvarEmpresaConfigDb,
+  salvarModeloCondicaoDb,
+  salvarOrcamentoDb,
+} from "@/server/orcamentos-api";
+import type { Database } from "@/types/database";
 
 function parseInput<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
-  const res = schema.safeParse(input);
-  if (!res.success) {
-    const msg = res.error.issues
-      .map((i) => i.message)
-      .filter(Boolean)
-      .join(" · ");
-    throw new Error(msg || "Dados inválidos informados.");
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) {
+    const primeiroErro = parsed.error.issues[0];
+    const msg = primeiroErro
+      ? `${primeiroErro.path.join(".") || "dados"}: ${primeiroErro.message}`
+      : "Dados inválidos na requisição.";
+    throw new Error(msg);
   }
-  return res.data;
-}
-
-async function obterSessaoAutenticada() {
-  const { data: sessData } = await supabase.auth.getSession();
-  const userSess = sessData?.session?.user;
-  if (userSess?.id) {
-    return { client: supabase, userId: userSess.id };
-  }
-
-  const { data, error } = await supabase.auth.getUser();
-  if (error || !data?.user?.id) {
-    throw new Error("Sessão expirada ou não autenticada. Faça login novamente.");
-  }
-
-  return { client: supabase, userId: data.user.id };
+  return parsed.data;
 }
 
 const filtrosDashboardSchema = z
   .object({
-    busca: z.string().max(120).optional(),
-    status: z.enum(["todos", ...ORCAMENTO_STATUS_LIST]).optional(),
-    responsavelId: z.string().uuid().optional().or(z.literal("")),
-    dataInicio: z.string().optional(),
-    dataFim: z.string().optional(),
-    ordenarPor: z
+    busca: z.string().trim().max(120).optional(),
+    status: z
       .enum([
-        "numero",
-        "cliente_nome",
-        "data_emissao",
-        "data_validade",
-        "valor_total",
-        "status",
-        "created_at",
+        "todos",
+        "rascunho",
+        "aguardando_aprovacao",
+        "aprovado",
+        "recusado",
+        "vencido",
+        "cancelado",
+        "convertido",
       ])
       .optional(),
+    responsavelId: z.string().uuid().optional().or(z.literal("")),
+    dataInicio: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
+    dataFim: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
+    ordenarPor: z
+      .enum(["numero", "cliente_nome", "data_emissao", "data_validade", "valor_total", "status", "created_at"])
+      .optional(),
     ordemDirecao: z.enum(["asc", "desc"]).optional(),
-    pagina: z.number().int().min(1).optional(),
+    pagina: z.number().int().min(1).max(500).optional(),
     porPagina: z.number().int().min(5).max(100).optional(),
   })
   .optional();
 
 export async function listarOrcamentosDashboardFn(opts?: {
   data?: z.input<typeof filtrosDashboardSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
-  const filtros = parseInput(filtrosDashboardSchema, opts?.data) ?? {};
-  return listarOrcamentosDashboardServer(client, userId, {
-    busca: filtros.busca,
-    status: filtros.status,
-    responsavelId: filtros.responsavelId || undefined,
-    dataInicio: filtros.dataInicio || undefined,
-    dataFim: filtros.dataFim || undefined,
-    ordenarPor: filtros.ordenarPor,
-    ordemDirecao: filtros.ordemDirecao,
-    pagina: filtros.pagina,
-    porPagina: filtros.porPagina,
-  });
+}): ReturnType<typeof listarOrcamentosDashboardDb> {
+  const filtros = (parseInput(filtrosDashboardSchema, opts?.data) ?? {}) as FiltrosListagemOrcamentos;
+  const qs = new URLSearchParams();
+  if (filtros.busca) qs.set("busca", filtros.busca);
+  if (filtros.status) qs.set("status", filtros.status);
+  if (filtros.responsavelId) qs.set("responsavelId", filtros.responsavelId);
+  if (filtros.dataInicio) qs.set("dataInicio", filtros.dataInicio);
+  if (filtros.dataFim) qs.set("dataFim", filtros.dataFim);
+  if (filtros.ordenarPor) qs.set("ordenarPor", filtros.ordenarPor);
+  if (filtros.ordemDirecao) qs.set("ordemDirecao", filtros.ordemDirecao);
+  if (filtros.pagina !== undefined) qs.set("pagina", String(filtros.pagina));
+  if (filtros.porPagina !== undefined) qs.set("porPagina", String(filtros.porPagina));
+  const query = qs.toString();
+  return await apiFetch<Awaited<ReturnType<typeof listarOrcamentosDashboardDb>>>(
+    `/api/orcamentos${query ? `?${query}` : ""}`,
+  );
 }
 
 const idOpcionalSchema = z.object({ orcamentoId: z.string().uuid().optional() }).optional();
 
 export async function obterDadosFormularioOrcamentoFn(opts?: {
   data?: z.input<typeof idOpcionalSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof obterDadosFormularioOrcamentoDb> {
   const data = parseInput(idOpcionalSchema, opts?.data);
-  return obterDadosFormularioOrcamentoServer(client, userId, data?.orcamentoId);
+  const qs = data?.orcamentoId ? `?id=${encodeURIComponent(data.orcamentoId)}` : "";
+  return await apiFetch<Awaited<ReturnType<typeof obterDadosFormularioOrcamentoDb>>>(
+    `/api/orcamentos/formulario${qs}`,
+  );
 }
 
-export async function salvarOrcamentoFn(opts: { data: z.input<typeof orcamentoInputSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function salvarOrcamentoFn(opts: {
+  data: z.input<typeof orcamentoInputSchema>;
+}): ReturnType<typeof salvarOrcamentoDb> {
   const data = parseInput(orcamentoInputSchema, opts.data);
-  return salvarOrcamentoServer(client, userId, data);
+  return await apiFetch<Awaited<ReturnType<typeof salvarOrcamentoDb>>>("/api/orcamentos/salvar", {
+    method: "POST",
+    json: data,
+  });
 }
 
 const orcamentoIdSchema = z.object({ id: z.string().uuid("ID de orçamento inválido") });
 
-export async function obterOrcamentoDetalheFn(opts: { data: z.input<typeof orcamentoIdSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function obterOrcamentoDetalheFn(opts: {
+  data: z.input<typeof orcamentoIdSchema>;
+}): ReturnType<typeof obterOrcamentoDetalheDb> {
   const data = parseInput(orcamentoIdSchema, opts.data);
-  return obterOrcamentoDetalheServer(client, userId, data.id);
+  return await apiFetch<Awaited<ReturnType<typeof obterOrcamentoDetalheDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.id)}`,
+  );
 }
 
 const duplicarSchema = z.object({
@@ -126,10 +129,17 @@ const duplicarSchema = z.object({
   modo: z.enum(["copia", "nova_versao"]).default("copia"),
 });
 
-export async function duplicarOrcamentoFn(opts: { data: z.input<typeof duplicarSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function duplicarOrcamentoFn(opts: {
+  data: z.input<typeof duplicarSchema>;
+}): ReturnType<typeof duplicarOrcamentoDb> {
   const data = parseInput(duplicarSchema, opts.data);
-  return duplicarOrcamentoServer(client, userId, data.orcamentoId, data.modo);
+  return await apiFetch<Awaited<ReturnType<typeof duplicarOrcamentoDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}/duplicar`,
+    {
+      method: "POST",
+      json: { modo: data.modo },
+    },
+  );
 }
 
 const alterarStatusSchema = z.object({
@@ -141,171 +151,237 @@ const alterarStatusSchema = z.object({
 
 export async function alterarStatusOrcamentoFn(opts: {
   data: z.input<typeof alterarStatusSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof alterarStatusOrcamentoDb> {
   const data = parseInput(alterarStatusSchema, opts.data);
-  return alterarStatusOrcamentoServer(client, userId, {
-    orcamentoId: data.orcamentoId,
-    novoStatus: data.novoStatus,
-    observacao: data.observacao,
-    identificacaoCliente: data.identificacaoCliente,
-  });
+  return await apiFetch<Awaited<ReturnType<typeof alterarStatusOrcamentoDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}/status`,
+    {
+      method: "POST",
+      json: data,
+    },
+  );
 }
 
 const gerarTokenSchema = z.object({
   orcamentoId: z.string().uuid(),
-  diasValidade: z.number().int().min(1).max(90).default(15),
-  revogarAnteriores: z.boolean().default(false),
+  diasValidade: z.number().int().min(1).max(180).optional(),
+  revogarAnteriores: z.boolean().optional(),
 });
 
 export async function gerarTokenCompartilhamentoFn(opts: {
   data: z.input<typeof gerarTokenSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof gerarTokenCompartilhamentoDb> {
   const data = parseInput(gerarTokenSchema, opts.data);
-  return gerarTokenCompartilhamentoServer(client, userId, data);
+  return await apiFetch<Awaited<ReturnType<typeof gerarTokenCompartilhamentoDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}/token`,
+    {
+      method: "POST",
+      json: data,
+    },
+  );
 }
 
 const revogarTokenSchema = z.object({ tokenId: z.string().uuid() });
 
 export async function revogarTokenCompartilhamentoFn(opts: {
   data: z.input<typeof revogarTokenSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof revogarTokenCompartilhamentoDb> {
   const data = parseInput(revogarTokenSchema, opts.data);
-  return revogarTokenCompartilhamentoServer(client, userId, data.tokenId);
+  return await apiFetch<Awaited<ReturnType<typeof revogarTokenCompartilhamentoDb>>>(
+    `/api/orcamentos/tokens/${encodeURIComponent(data.tokenId)}`,
+    { method: "DELETE" },
+  );
 }
 
 const converterOSSchema = z.object({
   orcamentoId: z.string().uuid(),
   tecnicoId: z.string().uuid().nullable().optional(),
-  aparelho: z.string().trim().max(80).nullable().optional(),
-  statusInicial: z.enum(OS_STATUS).default("em_reparo"),
-  gerarContasReceber: z.boolean().default(false),
+  aparelho: z.string().trim().max(160).nullable().optional(),
+  statusInicial: z
+    .enum([
+      "recebida",
+      "em_diagnostico",
+      "orcamento_enviado",
+      "aguardando_aprovacao",
+      "em_reparo",
+      "pronta",
+      "entregue",
+      "orcamento_recusado",
+      "cancelada",
+    ])
+    .optional(),
+  gerarContasReceber: z.boolean().optional(),
 });
 
-export async function converterOrcamentoEmOSFn(opts: { data: z.input<typeof converterOSSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function converterOrcamentoEmOSFn(opts: {
+  data: z.input<typeof converterOSSchema>;
+}): ReturnType<typeof converterOrcamentoEmOsDb> {
   const data = parseInput(converterOSSchema, opts.data);
-  return converterOrcamentoEmOSServer(client, userId, {
-    orcamentoId: data.orcamentoId,
-    tecnicoId: data.tecnicoId ?? null,
-    aparelho: data.aparelho ?? null,
-    statusInicial: data.statusInicial,
-    gerarContasReceber: data.gerarContasReceber,
-  });
+  return await apiFetch<Awaited<ReturnType<typeof converterOrcamentoEmOsDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}/converter-os`,
+    {
+      method: "POST",
+      json: {
+        tecnicoId: data.tecnicoId ?? null,
+        aparelho: data.aparelho ?? null,
+        statusInicial: (data.statusInicial ?? "aguardando_aprovacao") as OsStatus,
+        gerarContasReceber: data.gerarContasReceber ?? true,
+      },
+    },
+  );
 }
 
 const converterVendaSchema = z.object({
   orcamentoId: z.string().uuid(),
-  gerarContasReceber: z.boolean().default(true),
-  marcarEntradaPaga: z.boolean().default(false),
-  baixarEstoque: z.boolean().default(true),
+  gerarContasReceber: z.boolean().optional(),
+  marcarEntradaPaga: z.boolean().optional(),
+  baixarEstoque: z.boolean().optional(),
 });
 
 export async function converterOrcamentoEmVendaFn(opts: {
   data: z.input<typeof converterVendaSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof converterOrcamentoEmVendaDb> {
   const data = parseInput(converterVendaSchema, opts.data);
-  return converterOrcamentoEmVendaServer(client, userId, data);
+  return await apiFetch<Awaited<ReturnType<typeof converterOrcamentoEmVendaDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}/converter-venda`,
+    {
+      method: "POST",
+      json: {
+        gerarContasReceber: data.gerarContasReceber ?? true,
+        marcarEntradaPaga: data.marcarEntradaPaga ?? true,
+        baixarEstoque: data.baixarEstoque ?? true,
+      },
+    },
+  );
 }
 
 const excluirOrcamentoSchema = z.object({ orcamentoId: z.string().uuid() });
 
-export async function excluirOrcamentoFn(opts: { data: z.input<typeof excluirOrcamentoSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function excluirOrcamentoFn(opts: {
+  data: z.input<typeof excluirOrcamentoSchema>;
+}): ReturnType<typeof excluirOrcamentoDb> {
   const data = parseInput(excluirOrcamentoSchema, opts.data);
-  return excluirOrcamentoServer(client, userId, data.orcamentoId);
+  return await apiFetch<Awaited<ReturnType<typeof excluirOrcamentoDb>>>(
+    `/api/orcamentos/${encodeURIComponent(data.orcamentoId)}`,
+    { method: "DELETE" },
+  );
 }
 
 export async function salvarModeloCondicaoComercialFn(opts: {
   data: z.input<typeof condicaoComercialModeloSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof salvarModeloCondicaoDb> {
   const data = parseInput(condicaoComercialModeloSchema, opts.data);
-  return salvarModeloCondicaoComercialServer(client, userId, data);
+  const res = await apiFetch<{ modelo: Awaited<ReturnType<typeof salvarModeloCondicaoDb>> }>(
+    "/api/orcamentos/modelos-condicao",
+    {
+      method: "POST",
+      json: data,
+    },
+  );
+  return res.modelo;
 }
 
 const excluirModeloSchema = z.object({ modeloId: z.string().uuid() });
 
 export async function excluirModeloCondicaoComercialFn(opts: {
   data: z.input<typeof excluirModeloSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof excluirModeloCondicaoDb> {
   const data = parseInput(excluirModeloSchema, opts.data);
-  return excluirModeloCondicaoComercialServer(client, userId, data.modeloId);
+  return await apiFetch<Awaited<ReturnType<typeof excluirModeloCondicaoDb>>>(
+    `/api/orcamentos/modelos-condicao/${encodeURIComponent(data.modeloId)}`,
+    { method: "DELETE" },
+  );
 }
 
 const cadastrarServicoSchema = z.object({
-  nome: z.string().trim().min(2).max(160),
-  codigo: z.string().trim().max(40).nullable().optional(),
-  descricao: z.string().trim().max(600).nullable().optional(),
-  unidade: z.string().trim().max(20).default("SERV"),
-  valor_padrao: z.number().finite().min(0).max(99999999),
-  garantia_padrao: z.string().trim().max(120).nullable().optional(),
+  nome: z.string().trim().min(2, "Informe o nome do serviço").max(160),
+  codigo: z.string().trim().max(40).optional().nullable(),
+  descricao: z.string().trim().max(500).optional().nullable(),
+  unidade: z.string().trim().min(1).max(16).default("SERV"),
+  valor_padrao: z.coerce.number().min(0).max(99_999_999.99),
+  garantia_padrao: z.string().trim().max(120).optional().nullable(),
 });
 
 export async function cadastrarServicoCatalogoFn(opts: {
   data: z.input<typeof cadastrarServicoSchema>;
-}) {
-  const { client, userId } = await obterSessaoAutenticada();
+}): ReturnType<typeof cadastrarServicoCatalogoDb> {
   const data = parseInput(cadastrarServicoSchema, opts.data);
-  return cadastrarServicoCatalogoServer(client, userId, {
-    nome: data.nome,
-    codigo: data.codigo ?? null,
-    descricao: data.descricao ?? null,
-    unidade: data.unidade,
-    valor_padrao: data.valor_padrao,
-    garantia_padrao: data.garantia_padrao ?? null,
-  });
+  const res = await apiFetch<{ servico: Awaited<ReturnType<typeof cadastrarServicoCatalogoDb>> }>(
+    "/api/orcamentos/servicos",
+    {
+      method: "POST",
+      json: data,
+    },
+  );
+  return res.servico;
 }
 
-export async function salvarEmpresaConfigFn(opts: { data: z.input<typeof empresaConfigSchema> }) {
-  const { client, userId } = await obterSessaoAutenticada();
+export async function salvarEmpresaConfigFn(opts: {
+  data: z.input<typeof empresaConfigSchema>;
+}): ReturnType<typeof salvarEmpresaConfigDb> {
   const data = parseInput(empresaConfigSchema, opts.data);
-  return salvarEmpresaConfigServer(client, userId, data);
+  const res = await apiFetch<{ empresa: Awaited<ReturnType<typeof salvarEmpresaConfigDb>> }>(
+    "/api/orcamentos/empresa-config",
+    {
+      method: "PUT",
+      json: data,
+    },
+  );
+  return res.empresa;
 }
 
 const notifSchema = z.object({ notificacaoId: z.string().uuid().optional() }).optional();
 
 export async function marcarNotificacaoOrcamentoLidaFn(opts?: {
   data?: z.input<typeof notifSchema>;
-}) {
-  const { client } = await obterSessaoAutenticada();
+}): ReturnType<typeof marcarNotificacaoOrcamentoLidaDb> {
   const data = parseInput(notifSchema, opts?.data);
-  return marcarNotificacaoOrcamentoLidaServer(client, data?.notificacaoId);
+  return await apiFetch<Awaited<ReturnType<typeof marcarNotificacaoOrcamentoLidaDb>>>(
+    "/api/orcamentos/notificacoes/lida",
+    {
+      method: "POST",
+      json: { notificacaoId: data?.notificacaoId },
+    },
+  );
 }
 
 const tokenPublicoSchema = z.object({ token: z.string().trim().min(10).max(200) });
 
-export async function obterOrcamentoPublicoFn(opts: { data: z.input<typeof tokenPublicoSchema> }) {
+export async function obterOrcamentoPublicoFn(opts: {
+  data: z.input<typeof tokenPublicoSchema>;
+}): Promise<OrcamentoPublicoResponse> {
   const data = parseInput(tokenPublicoSchema, opts.data);
-  return obterOrcamentoPublicoServer(data.token, supabase);
+  return await apiFetch<OrcamentoPublicoResponse>(
+    `/api/public/orcamento/${encodeURIComponent(data.token)}`,
+  );
 }
 
 const responderPublicoSchema = z.object({
   token: z.string().trim().min(10).max(200),
   decisao: z.enum(["aprovado", "recusado"]),
-  identificacao: z.string().trim().min(2, "Informe seu nome ou identificação").max(150),
-  documento: z.string().trim().max(40).nullable().optional(),
-  observacoes: z.string().trim().max(1000).nullable().optional(),
-  assinaturaDataUrl: z.string().max(500000).nullable().optional(),
+  identificacao: z.string().trim().min(2, "Informe seu nome completo ou identificação").max(150),
+  documento: z.string().trim().max(40).optional().nullable(),
+  observacoes: z.string().trim().max(1000).optional().nullable(),
+  assinaturaDataUrl: z.string().max(400_000).optional().nullable(),
 });
 
 export async function responderOrcamentoPublicoFn(opts: {
   data: z.input<typeof responderPublicoSchema>;
-}) {
+}): ReturnType<typeof responderOrcamentoPublicoDb> {
   const data = parseInput(responderPublicoSchema, opts.data);
-  const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : null;
-  return responderOrcamentoPublicoServer({
-    token: data.token,
-    decisao: data.decisao,
-    identificacao: data.identificacao,
-    documento: data.documento ?? null,
-    observacoes: data.observacoes ?? null,
-    assinaturaDataUrl: data.assinaturaDataUrl ?? null,
-    userAgent,
-    client: supabase,
-  });
+  return await apiFetch<Awaited<ReturnType<typeof responderOrcamentoPublicoDb>>>(
+    `/api/public/orcamento/${encodeURIComponent(data.token)}/responder`,
+    {
+      method: "POST",
+      json: {
+        decisao: data.decisao,
+        identificacao: data.identificacao,
+        documento: data.documento ?? null,
+        observacoes: data.observacoes ?? null,
+        assinaturaDataUrl: data.assinaturaDataUrl ?? null,
+      },
+    },
+  );
 }
+
+export type { OrcamentoStatus, Database };

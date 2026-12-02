@@ -57,7 +57,7 @@ import {
   salvarModeloCondicaoComercialFn,
   salvarOrcamentoFn,
 } from "@/lib/orcamentos.functions";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database } from "@/types/database";
 
 interface ClienteRow {
   id: string;

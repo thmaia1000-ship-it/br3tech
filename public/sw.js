@@ -1,6 +1,6 @@
 // BR3 Tech Progressive Web App Service Worker
 // Fully compliant with PWABuilder & Google Lighthouse standards
-const CACHE_NAME = "br3-tech-v7";
+const CACHE_NAME = "br3-tech-v8";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
@@ -65,6 +65,9 @@ self.addEventListener("fetch", (event) => {
 
   // Ignore cross-origin, chrome-extensions and non-http(s) schemes
   if (!url.protocol.startsWith("http")) return;
+
+  // Never cache API endpoints (auth, quotes, orders, sync)
+  if (url.pathname.startsWith("/api/")) return;
 
   // Navigation requests (HTML pages)
   if (event.request.mode === "navigate") {

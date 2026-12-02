@@ -18,8 +18,10 @@ import { useState, type ReactNode } from "react";
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { ModalDownloads } from "@/components/ModalDownloads";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch, getSessionInfo, logoutSession } from "@/lib/api-client";
+import { sincronizarAssinaturasComSupabase } from "@/lib/assinatura-usuario";
 import { limparMotivoInatividade, limparRegistroInatividade } from "@/lib/inatividade";
+import { carregarESincronizarRecibosSupabase } from "@/lib/recibos";
 
 const NAV = [
   { to: "/painel", label: "Painel", mobileLabel: "Painel", icon: LayoutDashboard },
@@ -48,27 +50,21 @@ export function AppShell({
     queryKey: ["appshell-permissoes-notificacoes"],
     staleTime: 1000 * 60,
     queryFn: async () => {
-      const { data: userRes } = await supabase.auth.getUser();
-      const uid = userRes.user?.id;
-      if (!uid) return { papel: "tecnico" as const, notificacoesNaoLidas: 0 };
+      const sess = await getSessionInfo();
+      const user = sess?.user;
+      if (!user) return { papel: "tecnico" as const, notificacoesNaoLidas: 0 };
 
-      const [roleRes, notifRes] = await Promise.all([
-        supabase.from("user_roles").select("role").eq("user_id", uid),
-        supabase
-          .from("orcamento_notificacoes")
-          .select("id", { count: "exact", head: true })
-          .eq("lida", false),
-      ]);
+      let notificacoesNaoLidas = 0;
+      try {
+        const res = await apiFetch<{ total: number }>("/api/orcamentos/notificacoes/nao-lidas");
+        notificacoesNaoLidas = res.total ?? 0;
+      } catch {
+        notificacoesNaoLidas = 0;
+      }
 
-      const roles = (roleRes.data ?? []).map((r) => r.role);
-      const papel = roles.includes("admin")
-        ? ("admin" as const)
-        : roles.includes("atendente")
-          ? ("atendente" as const)
-          : ("tecnico" as const);
-
-      const notificacoesNaoLidas = notifRes.error ? 0 : (notifRes.count ?? 0);
-      return { papel, notificacoesNaoLidas };
+      void sincronizarAssinaturasComSupabase();
+      void carregarESincronizarRecibosSupabase();
+      return { papel: user.role, notificacoesNaoLidas };
     },
   });
 
@@ -79,7 +75,7 @@ export function AppShell({
     limparMotivoInatividade();
     await queryClient.cancelQueries();
     queryClient.clear();
-    await supabase.auth.signOut();
+    await logoutSession();
     navigate({ to: "/auth", replace: true });
   }
 

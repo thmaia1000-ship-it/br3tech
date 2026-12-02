@@ -21,7 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AssinaturaDigitalCanvas } from "@/components/AssinaturaDigitalCanvas";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import {
   deserializarEstadoEConferencia,
   serializarEstadoEConferencia,
@@ -102,13 +102,9 @@ function PaginaAprovacaoCliente() {
       setCarregando(true);
       setErro(null);
       try {
-        const { data, error } = await supabase
-          .from("ordens_servico")
-          .select("*, clientes(id, nome, telefone, email, documento), profiles(nome)")
-          .eq("id", id)
-          .maybeSingle();
+        const payload = await apiFetch<{ ordem: any }>(`/api/public/aprovacao/${encodeURIComponent(id)}`);
+        const data = payload.ordem ?? null;
 
-        if (error) throw error;
         if (!data) {
           setErro("Ordem de serviço não encontrada ou link expirado.");
           return;
@@ -192,6 +188,7 @@ function PaginaAprovacaoCliente() {
 
   async function handleAprovar(e: React.FormEvent) {
     e.preventDefault();
+    if (!os) return;
     if (!assinaturaDataUrl) {
       toast.error("Por favor, desenhe sua assinatura na tela antes de confirmar.");
       return;
@@ -223,25 +220,20 @@ function PaginaAprovacaoCliente() {
         novaAssinatura,
       );
 
-      // Atualiza OS para "em_reparo" (serviço aprovado e iniciado)
-      const { error: erroOS } = await supabase
-        .from("ordens_servico")
-        .update({
-          status: "em_reparo",
+      const obsHistorico = `Aprovação digital com assinatura na tela confirmada por ${nomeSignatario.trim()}${
+        documentoSignatario ? ` (Doc: ${documentoSignatario})` : ""
+      }. Orçamento total: ${moeda(total)}.`;
+      const nomeAutor = `Cliente (${nomeSignatario.trim()})`;
+
+      await apiFetch(`/api/public/aprovacao/${encodeURIComponent(os.id)}`, {
+        method: "POST",
+        json: {
+          decisao: "aprovado",
+          identificacao: nomeSignatario.trim(),
           estado_fisico: novoEstadoFisico,
-        })
-        .eq("id", os.id);
-
-      if (erroOS) throw erroOS;
-
-      // Registra no histórico
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: "em_reparo",
-        observacao: `Aprovação digital com assinatura na tela confirmada por ${nomeSignatario.trim()}${
-          documentoSignatario ? ` (Doc: ${documentoSignatario})` : ""
-        }. Orçamento total: ${moeda(total)}.`,
-        usuario_nome: `Cliente (${nomeSignatario.trim()})`,
+          observacao: obsHistorico,
+          usuario_nome: nomeAutor,
+        },
       });
 
       setSucesso(true);
@@ -254,6 +246,7 @@ function PaginaAprovacaoCliente() {
   }
 
   async function handleRecusar() {
+    if (!os) return;
     setEnviando(true);
     try {
       const dataHoraAtual = new Date().toISOString();
@@ -273,21 +266,18 @@ function PaginaAprovacaoCliente() {
         assinaturaRecusa,
       );
 
-      const { error: erroOS } = await supabase
-        .from("ordens_servico")
-        .update({
-          status: "orcamento_recusado",
+      const obsRecusa = `Orçamento recusado pelo cliente. Motivo: ${motivoRecusa || "Não informado"}.`;
+      const nomeAutor = `Cliente (${nomeSignatario.trim() || "Cliente"})`;
+
+      await apiFetch(`/api/public/aprovacao/${encodeURIComponent(os.id)}`, {
+        method: "POST",
+        json: {
+          decisao: "recusado",
+          identificacao: nomeSignatario.trim() || os.clientes?.nome || "Cliente",
           estado_fisico: novoEstadoFisico,
-        })
-        .eq("id", os.id);
-
-      if (erroOS) throw erroOS;
-
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: "orcamento_recusado",
-        observacao: `Orçamento recusado pelo cliente. Motivo: ${motivoRecusa || "Não informado"}.`,
-        usuario_nome: `Cliente (${nomeSignatario.trim() || "Cliente"})`,
+          observacao: obsRecusa,
+          usuario_nome: nomeAutor,
+        },
       });
 
       setRecusado(true);

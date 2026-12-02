@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 
 import { useMonitorInatividade } from "@/hooks/use-inatividade";
-import { supabase } from "@/integrations/supabase/client";
+import { getCurrentUser } from "@/lib/api-client";
 import {
   desconectarSeSessaoExpirou,
   limparRegistroInatividade,
@@ -17,28 +17,12 @@ export const Route = createFileRoute("/_authenticated")({
       return { user: null };
     }
 
-    // Checa sessão local rápida no browser
-    const { data: sessData } = await supabase.auth.getSession();
-    let user = sessData?.session?.user ?? null;
+    // Checa sessão autenticada no PostgreSQL do servidor via cookie HttpOnly
+    const user = await getCurrentUser();
 
     if (!user) {
-      // Validate the saved session with the auth service instead of trusting a stale token.
-      let { data, error } = await supabase.auth.getUser();
-
-      // The preview session can arrive asynchronously through the storage broker.
-      if (error || !data?.user) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
-        const retry = await supabase.auth.getUser();
-        data = retry.data;
-        error = retry.error;
-      }
-
-      if (error || !data?.user) {
-        limparRegistroInatividade();
-        throw redirect({ to: "/auth" });
-      }
-
-      user = data.user;
+      limparRegistroInatividade();
+      throw redirect({ to: "/auth" });
     }
 
     if (await desconectarSeSessaoExpirou()) {

@@ -52,11 +52,7 @@ function NovoOrcamentoPage() {
             <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3 text-xs">
               <Database className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
               <span className="text-muted-foreground">
-                Atenção: execute{" "}
-                <code className="font-mono text-amber-300">
-                  supabase/migrations/20261201185000_modulo_orcamentos.sql
-                </code>{" "}
-                no Supabase antes de salvar novos orçamentos.
+                Banco PostgreSQL inicializando as tabelas do módulo de Orçamentos. Recarregue a página em instantes caso o erro persista.
               </span>
             </div>
           )}

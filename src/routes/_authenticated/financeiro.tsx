@@ -20,6 +20,8 @@ import {
   FileText,
   Sparkles,
   ArrowRight,
+  Download,
+  Cloud,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
@@ -31,12 +33,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ReciboImpressoModal } from "@/components/ReciboImpressoModal";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch, getCurrentUser } from "@/lib/api-client";
 import {
   type ReciboAvulso,
   type FormaPagamentoRecibo,
   FORMAS_PAGAMENTO_LABELS,
+  carregarESincronizarRecibosSupabase,
   converterParaExtenso,
+  gerarBackupLocalRecibosJson,
   gerarProximoNumeroRecibo,
   listarRecibos,
   salvarRecibo,
@@ -95,15 +99,37 @@ function Financeiro() {
   const [modalNovoReciboAberto, setModalNovoReciboAberto] = useState(false);
   const [reciboParaVisualizar, setReciboParaVisualizar] = useState<ReciboAvulso | null>(null);
 
-  // Lista local sincronizada de recibos avulsos
+  // Lista sincronizada de recibos avulsos (Supabase + cache local)
   const [recibos, setRecibos] = useState<ReciboAvulso[]>(() => listarRecibos());
+  const [origemRecibos, setOrigemRecibos] = useState<"supabase" | "local">("local");
 
   const atualizarListaRecibos = () => {
     setRecibos(listarRecibos());
   };
 
+  const baixarBackupRecibosJson = () => {
+    const conteudo = gerarBackupLocalRecibosJson();
+    const blob = new Blob([conteudo], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `br3tech-recibos-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("Backup JSON dos recibos baixado com sucesso.");
+  };
+
   useEffect(() => {
     window.addEventListener("br3_recibos_atualizados", atualizarListaRecibos);
+    void carregarESincronizarRecibosSupabase().then((res) => {
+      setOrigemRecibos(res.origem);
+      setRecibos(res.recibos);
+      if (res.migrados > 0) {
+        toast.success(`${res.migrados} recibo(s) locais centralizados no banco PostgreSQL.`);
+      }
+    });
     return () => {
       window.removeEventListener("br3_recibos_atualizados", atualizarListaRecibos);
     };
@@ -113,90 +139,44 @@ function Financeiro() {
   const { data: usuarioAtual } = useQuery({
     queryKey: ["usuario-atual-financeiro"],
     queryFn: async () => {
-      const { data } = await supabase.auth.getUser();
-      if (!data.user) return null;
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("nome")
-        .eq("id", data.user.id)
-        .maybeSingle();
-
+      const user = await getCurrentUser();
+      if (!user) return null;
       return {
-        id: data.user.id,
-        nome: profile?.nome || data.user.user_metadata?.nome || "BR3 Tech",
-        email: data.user.email,
+        id: user.id,
+        nome: user.nome || "BR3 Tech",
+        email: user.email,
       };
     },
   });
 
-  // Lista de clientes cadastrados no banco para autocompletar
-  const { data: clientesCadastrados = [] } = useQuery({
-    queryKey: ["clientes-select-financeiro"],
+  const { data: dadosFinanceiro } = useQuery({
+    queryKey: ["financeiro-resumo"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("clientes")
-        .select("id, nome, telefone, documento")
-        .order("nome");
-      if (error) throw error;
-      return data || [];
+      return await apiFetch<{
+        ordens: Array<any>;
+        clientes: Array<any>;
+        vendas: Array<any>;
+        contasReceber: Array<any>;
+      }>("/api/financeiro");
     },
   });
 
-  // Consulta de ordens de serviço para resumo financeiro
-  const { data: ordensServico = [] } = useQuery({
-    queryKey: ["ordens-financeiro-metricas"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("ordens_servico")
-        .select("id, numero, status, valor_pecas, valor_mao_obra, created_at, entregue_em")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data || [];
-    },
-  });
-
-  // Consulta de vendas convertidas de orçamentos e lançamentos de contas a receber
-  const { data: vendasOrcamentos = [] } = useQuery({
-    queryKey: ["financeiro-vendas"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("vendas")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (error) return [];
-      return data || [];
-    },
-  });
-
-  const { data: contasReceber = [] } = useQuery({
-    queryKey: ["financeiro-contas-receber"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("contas_receber")
-        .select("*")
-        .order("data_vencimento", { ascending: true })
-        .limit(100);
-      if (error) return [];
-      return data || [];
-    },
-  });
+  const clientesCadastrados = dadosFinanceiro?.clientes ?? [];
+  const ordensServico = dadosFinanceiro?.ordens ?? [];
+  const vendasOrcamentos = dadosFinanceiro?.vendas ?? [];
+  const contasReceber = dadosFinanceiro?.contasReceber ?? [];
 
   const marcarParcelaPaga = async (contaId: string, valorParcela: number) => {
-    const { error } = await supabase
-      .from("contas_receber")
-      .update({
-        status: "pago",
-        valor_pago: valorParcela,
-        data_pagamento: new Date().toISOString(),
-      })
-      .eq("id", contaId);
-    if (error) {
-      toast.error(error.message);
-      return;
+    try {
+      await apiFetch(`/api/contas-receber/${encodeURIComponent(contaId)}/pagar`, {
+        method: "POST",
+        json: { valor_pago: valorParcela },
+      });
+      toast.success("Recebimento registrado no Contas a Receber!");
+      await queryClient.invalidateQueries({ queryKey: ["financeiro-resumo"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao registrar recebimento.");
     }
-    toast.success("Recebimento registrado no Contas a Receber!");
-    await queryClient.invalidateQueries({ queryKey: ["financeiro-contas-receber"] });
   };
 
   // Métricas financeiras consolidadas
@@ -322,14 +302,36 @@ function Financeiro() {
     <AppShell
       title="Financeiro"
       actions={
-        <Button
-          type="button"
-          size="sm"
-          onClick={abrirNovoRecibo}
-          className="gap-1.5 text-xs font-bold bg-primary text-primary-foreground shadow-sm cursor-pointer"
-        >
-          <Plus className="h-4 w-4" /> Emitir Recibo Avulso
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="hidden sm:inline-flex items-center gap-1 rounded-full border border-border bg-secondary/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground"
+            title={
+              origemRecibos === "supabase"
+                ? "Recibos centralizados e sincronizados no PostgreSQL do servidor"
+                : "Modo local temporário (sincroniza automaticamente quando conectado ao servidor)"
+            }
+          >
+            <Cloud className="h-3.5 w-3.5 text-primary" />
+            {origemRecibos === "supabase" ? "Nuvem + Local" : "Cache Local"}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={baixarBackupRecibosJson}
+            className="gap-1.5 text-xs cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" /> Backup JSON
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={abrirNovoRecibo}
+            className="gap-1.5 text-xs font-bold bg-primary text-primary-foreground shadow-sm cursor-pointer"
+          >
+            <Plus className="h-4 w-4" /> Emitir Recibo Avulso
+          </Button>
+        </div>
       }
     >
       <div className="grid gap-5">

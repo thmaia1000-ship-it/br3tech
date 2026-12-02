@@ -213,6 +213,9 @@ export type Database = {
       };
       profiles: {
         Row: {
+          assinatura_atualizada_em: string | null;
+          assinatura_digital: string | null;
+          assinatura_tipo: string | null;
           ativo: boolean;
           created_at: string;
           email: string;
@@ -223,6 +226,9 @@ export type Database = {
           updated_at: string;
         };
         Insert: {
+          assinatura_atualizada_em?: string | null;
+          assinatura_digital?: string | null;
+          assinatura_tipo?: string | null;
           ativo?: boolean;
           created_at?: string;
           email?: string;
@@ -233,6 +239,9 @@ export type Database = {
           updated_at?: string;
         };
         Update: {
+          assinatura_atualizada_em?: string | null;
+          assinatura_digital?: string | null;
+          assinatura_tipo?: string | null;
           ativo?: boolean;
           created_at?: string;
           email?: string;
@@ -1048,6 +1057,81 @@ export type Database = {
         };
         Relationships: [];
       };
+      recibos_avulsos: {
+        Row: {
+          cidade: string;
+          cliente_documento: string | null;
+          cliente_id: string | null;
+          cliente_nome: string;
+          cliente_telefone: string | null;
+          created_at: string;
+          created_by: string | null;
+          data_emissao: string;
+          emitente_cargo: string | null;
+          emitente_nome: string;
+          empresa_id: string;
+          forma_pagamento: string;
+          id: string;
+          legacy_local_id: string | null;
+          modelo_impressao: string;
+          numero: string;
+          observacoes: string | null;
+          os_id: string | null;
+          referente: string;
+          updated_at: string;
+          valor: number;
+          valor_extenso: string;
+        };
+        Insert: {
+          cidade?: string;
+          cliente_documento?: string | null;
+          cliente_id?: string | null;
+          cliente_nome: string;
+          cliente_telefone?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          data_emissao?: string;
+          emitente_cargo?: string | null;
+          emitente_nome?: string;
+          empresa_id?: string;
+          forma_pagamento: string;
+          id?: string;
+          legacy_local_id?: string | null;
+          modelo_impressao?: string;
+          numero?: string;
+          observacoes?: string | null;
+          os_id?: string | null;
+          referente: string;
+          updated_at?: string;
+          valor: number;
+          valor_extenso: string;
+        };
+        Update: {
+          cidade?: string;
+          cliente_documento?: string | null;
+          cliente_id?: string | null;
+          cliente_nome?: string;
+          cliente_telefone?: string | null;
+          created_at?: string;
+          created_by?: string | null;
+          data_emissao?: string;
+          emitente_cargo?: string | null;
+          emitente_nome?: string;
+          empresa_id?: string;
+          forma_pagamento?: string;
+          id?: string;
+          legacy_local_id?: string | null;
+          modelo_impressao?: string;
+          numero?: string;
+          observacoes?: string | null;
+          os_id?: string | null;
+          referente?: string;
+          updated_at?: string;
+          valor?: number;
+          valor_extenso?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1076,6 +1160,7 @@ export type Database = {
       excluir_orcamento_logico: { Args: { p_orcamento_id: string }; Returns: Json };
       gera_numero_orcamento: { Args: never; Returns: string };
       gera_numero_os: { Args: never; Returns: string };
+      gera_numero_recibo: { Args: never; Returns: string };
       gera_numero_venda: { Args: never; Returns: string };
       has_role: {
         Args: {
@@ -1086,6 +1171,7 @@ export type Database = {
       };
       is_admin_or_atendente: { Args: { _user_id: string }; Returns: boolean };
       obter_orcamento_publico: { Args: { p_token: string }; Returns: Json };
+      obter_os_aprovacao_publica: { Args: { p_os_id: string }; Returns: Json };
       recalcular_totais_orcamento: { Args: { p_orcamento_id: string }; Returns: undefined };
       responder_orcamento_publico: {
         Args: {
@@ -1096,6 +1182,16 @@ export type Database = {
           p_observacoes?: string | null;
           p_token: string;
           p_user_agent?: string | null;
+        };
+        Returns: Json;
+      };
+      responder_os_aprovacao_publica: {
+        Args: {
+          p_decisao: string;
+          p_estado_fisico: string;
+          p_observacao: string;
+          p_os_id: string;
+          p_usuario_nome: string;
         };
         Returns: Json;
       };

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { moeda, somenteDigitos } from "@/lib/br3";
-import type { Database } from "@/integrations/supabase/types";
+import type { Database } from "@/types/database";
 
 export type AppRole = Database["public"]["Enums"]["app_role"];
 export type OrcamentoStatus = Database["public"]["Enums"]["orcamento_status"];

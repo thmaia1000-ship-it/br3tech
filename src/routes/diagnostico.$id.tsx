@@ -43,7 +43,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
-import { supabase } from "@/integrations/supabase/client";
+import { ApiError, apiFetch, exchangeQrToken, getCurrentUser } from "@/lib/api-client";
 import {
   LISTA_TESTES_HARDWARE,
   ITENS_CHECKLIST_SAIDA,
@@ -307,16 +307,10 @@ function PaginaDiagnosticoAparelho() {
             queryParams.get("refresh") ||
             queryParams.get("refresh_token");
 
-          if (token && refresh) {
+          if (token) {
             try {
-              const { error: sessErr } = await supabase.auth.setSession({
-                access_token: decodeURIComponent(token),
-                refresh_token: decodeURIComponent(refresh),
-              });
-              if (!sessErr) {
-                // Remove o token da URL para não ficar exposto na barra de endereços
-                window.history.replaceState(null, "", window.location.pathname);
-              }
+              await exchangeQrToken(decodeURIComponent(token));
+              window.history.replaceState(null, "", window.location.pathname + window.location.search);
             } catch (err) {
               console.warn("Aviso ao definir sessão do QR Code:", err);
             }
@@ -324,23 +318,25 @@ function PaginaDiagnosticoAparelho() {
         }
 
         // 2. Checa status da sessão atual
-        const { data: sessData } = await supabase.auth.getSession();
-        const estaAutenticado = !!sessData?.session?.user;
+        const usuarioSessao = await getCurrentUser();
+        const estaAutenticado = !!usuarioSessao;
 
         // 3. Busca os dados da Ordem de Serviço
-        const { data, error } = await supabase
-          .from("ordens_servico")
-          .select("*, clientes(nome, telefone), profiles(nome)")
-          .eq("id", id)
-          .maybeSingle();
-
-        if (error) {
-          if (!estaAutenticado) {
+        let data: any = null;
+        try {
+          const res = await apiFetch<{ ordem: any }>(`/api/ordens/${encodeURIComponent(id)}`);
+          data = res.ordem ?? null;
+        } catch (err) {
+          if (!estaAutenticado || (err instanceof ApiError && err.status === 401)) {
             setPrecisaLogin(true);
             setErro("Acesso protegido. Entre com sua conta de técnico da BR3 Tech.");
             return;
           }
-          throw error;
+          if (err instanceof ApiError && err.status === 404) {
+            setErro("Ordem de serviço não encontrada.");
+            return;
+          }
+          throw err;
         }
 
         if (!data) {
@@ -1540,22 +1536,18 @@ function PaginaDiagnosticoAparelho() {
         novoEncerramento,
       );
 
-      const { error } = await supabase
-        .from("ordens_servico")
-        .update({ estado_fisico: novoEstadoFisico })
-        .eq("id", os.id);
-
-      if (error) throw error;
-
       const totalOk = Object.values(checklistSaida).filter((v) => v === "OK").length;
       const totalDef = Object.values(checklistSaida).filter((v) => v === "Defeito").length;
 
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: os.status,
-        observacao: `Checklist de Inspeção de Saída salvo no aparelho via QR Code: ${totalOk} OK, ${totalDef} Defeito.`,
-        usuario_id: null,
-        usuario_nome: "Checklist Saída QR Code",
+      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+        method: "PATCH",
+        json: {
+          estado_fisico: novoEstadoFisico,
+          historico: {
+            status: os.status,
+            observacao: `Checklist de Inspeção de Saída salvo no aparelho via QR Code: ${totalOk} OK, ${totalDef} Defeito.`,
+          },
+        },
       });
 
       setOs((prev: any) => ({ ...prev, estado_fisico: novoEstadoFisico }));
@@ -1615,19 +1607,15 @@ function PaginaDiagnosticoAparelho() {
         novoEncerramento,
       );
 
-      const { error } = await supabase
-        .from("ordens_servico")
-        .update({ estado_fisico: novoEstadoFisico })
-        .eq("id", os.id);
-
-      if (error) throw error;
-
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: os.status,
-        observacao: `Bateria de Testes de Hardware executada no equipamento: ${aprovados} aprovados, ${reprovados} reprovados.`,
-        usuario_id: null,
-        usuario_nome: "Diagnóstico Hardware QR Code",
+      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+        method: "PATCH",
+        json: {
+          estado_fisico: novoEstadoFisico,
+          historico: {
+            status: os.status,
+            observacao: `Bateria de Testes de Hardware executada no equipamento: ${aprovados} aprovados, ${reprovados} reprovados.`,
+          },
+        },
       });
 
       setOs((prev: any) => ({ ...prev, estado_fisico: novoEstadoFisico }));

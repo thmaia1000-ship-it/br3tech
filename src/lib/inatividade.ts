@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { supabase } from "@/integrations/supabase/client";
+import { logoutSession } from "@/lib/api-client";
 
 /** Tempo máximo permitido sem interação antes de exigir novo login (30 minutos). */
 export const TEMPO_INATIVIDADE_MS = 30 * 60 * 1000;
@@ -116,7 +116,7 @@ async function finalizarSessaoPorInatividade(queryClient?: QueryClient): Promise
     queryClient.clear();
   }
 
-  await supabase.auth.signOut().catch(() => {});
+  await logoutSession().catch(() => {});
 }
 
 /**

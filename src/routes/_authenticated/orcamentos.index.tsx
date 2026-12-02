@@ -464,13 +464,7 @@ function OrcamentosDashboardPage() {
                 Estrutura de banco de dados pendente de atualização
               </p>
               <p className="text-muted-foreground">
-                As tabelas do módulo de Orçamentos ainda não foram aplicadas no banco Supabase.
-                Execute a migration{" "}
-                <code className="rounded bg-black/30 px-1.5 py-0.5 text-amber-200 font-mono">
-                  supabase/migrations/20261201185000_modulo_orcamentos.sql
-                </code>{" "}
-                no SQL Editor do Supabase ou via Supabase CLI para habilitar salvamento, link
-                público e conversões.
+                As tabelas do módulo de Orçamentos ainda estão sendo inicializadas no PostgreSQL do servidor. Recarregue a página ou verifique a conexão `DATABASE_URL` no Render.
               </p>
             </div>
           </div>

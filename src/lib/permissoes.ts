@@ -1,11 +1,10 @@
-import { createClient } from "@supabase/supabase-js";
-import { supabase } from "@/integrations/supabase/client";
-import type { Database } from "@/integrations/supabase/types";
+import { apiFetch, getCurrentUser } from "@/lib/api-client";
+import type { OsStatus } from "@/lib/br3";
 import {
   deserializarEstadoEConferencia,
   serializarEstadoEConferencia,
 } from "@/lib/conferencia-aparelho";
-import type { OsStatus } from "@/lib/br3";
+import type { Database } from "@/types/database";
 
 export type AppRole = Database["public"]["Enums"]["app_role"];
 
@@ -13,85 +12,43 @@ export interface ReaberturaRegistro {
   dataHora: string;
   autorizadoPorAdminNome: string;
   autorizadoPorAdminEmail: string;
-  autorizadoPorAdminId?: string;
-  solicitanteNome: string;
-  solicitanteId?: string;
+  autorizadoPorAdminId?: string | undefined;
+  solicitanteNome?: string | undefined;
+  solicitanteId?: string | undefined;
   motivo: string;
   statusAnterior: string;
   novoStatus: string;
 }
 
-const SUPABASE_URL =
-  import.meta.env["VITE_SUPABASE_URL"] || "https://wfugtqltzfmisynurfil.supabase.co";
-
-const SUPABASE_PUBLISHABLE_KEY =
-  import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
-  import.meta.env["VITE_SUPABASE_ANON_KEY"] ||
-  "sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd";
+let ultimoAdminAutorizado: { email: string; token: string; exp: number } | null = null;
 
 /**
- * Cria cliente isolado sem persistência de sessão para validar credenciais de admin
- * sem interferir na sessão ativa do usuário atual.
- */
-function criarAuthClientTemporario() {
-  return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-      detectSessionInUrl: false,
-    },
-  });
-}
-
-/**
- * Busca todos os administradores cadastrados no sistema
+ * Busca a lista de usuários com perfil Administrador para seleção na autorização
  */
 export async function buscarAdministradores(): Promise<
   Array<{ id: string; nome: string; email: string }>
 > {
   try {
-    const { data: userRoles, error: rolesError } = await supabase
-      .from("user_roles")
-      .select("user_id, role")
-      .eq("role", "admin");
+    const res = await apiFetch<{
+      usuarios: Array<{ id: string; nome: string; email: string; role: AppRole; ativo: boolean }>;
+    }>("/api/usuarios/equipe");
 
-    if (rolesError) throw rolesError;
+    const admins = (res.usuarios ?? []).filter((u) => u.ativo && u.role === "admin");
+    const lista = admins.length > 0 ? admins : (res.usuarios ?? []).filter((u) => u.ativo);
 
-    const adminIds = (userRoles || []).map((r) => r.user_id);
-    if (adminIds.length === 0) {
-      // Se não houver papéis ainda na tabela user_roles, busca todos os profiles
-      const { data: profiles } = await supabase
-        .from("profiles")
-        .select("id, nome, email")
-        .order("nome");
-      return (profiles || []).map((p) => ({
-        id: p.id,
-        nome: p.nome,
-        email: p.email || "",
-      }));
-    }
-
-    const { data: profiles, error: profError } = await supabase
-      .from("profiles")
-      .select("id, nome, email")
-      .in("id", adminIds)
-      .order("nome");
-
-    if (profError) throw profError;
-
-    return (profiles || []).map((p) => ({
-      id: p.id,
-      nome: p.nome,
-      email: p.email || "",
+    return lista.map((u) => ({
+      id: u.id,
+      nome: u.nome || u.email || "Administrador BR3",
+      email: u.email || "",
     }));
   } catch (err) {
-    console.error("Erro ao buscar administradores:", err);
+    console.error("Erro ao buscar lista de administradores:", err);
     return [];
   }
 }
 
 /**
- * Valida a senha informada de um administrador
+ * Valida a senha real do Administrador no backend antes de autorizar operação sensível
  */
 export async function validarSenhaAdmin(
   email: string,
@@ -99,85 +56,68 @@ export async function validarSenhaAdmin(
 ): Promise<{
   valido: boolean;
   admin?: { id: string; nome: string; email: string };
+  adminId?: string;
+  adminNome?: string;
+  adminEmail?: string;
   erro?: string;
 }> {
   const emailLimpo = email.trim().toLowerCase();
-  const senhaLimpa = senhaDigitada.trim();
-
-  if (!emailLimpo || !senhaLimpa) {
-    return { valido: false, erro: "Informe o e-mail e a senha do administrador." };
+  if (!emailLimpo || !senhaDigitada) {
+    return { valido: false, erro: "Selecione o administrador e informe a senha." };
   }
 
   try {
-    const authTemp = criarAuthClientTemporario();
-    const { data, error } = await authTemp.auth.signInWithPassword({
-      email: emailLimpo,
-      password: senhaLimpa,
+    const current = await getCurrentUser();
+    if (!current) {
+      return { valido: false, erro: "Sessão expirada. Faça login novamente." };
+    }
+
+    const res = await apiFetch<{
+      ok: boolean;
+      admin: { id: string; nome: string; email: string };
+      adminToken?: string;
+    }>("/api/auth/verify-admin", {
+      method: "POST",
+      json: { email: emailLimpo, senha: senhaDigitada },
     });
 
-    if (error || !data.user) {
-      return {
-        valido: false,
-        erro: "Senha do administrador incorreta. Tente novamente.",
+    if (res.adminToken) {
+      ultimoAdminAutorizado = {
+        email: res.admin.email.toLowerCase(),
+        token: res.adminToken,
+        exp: Date.now() + 280_000,
       };
     }
 
-    // Verifica se este usuário tem papel de admin
-    const { data: roleData } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", data.user.id)
-      .maybeSingle();
-
-    // Se houver papéis cadastrados, exige role = 'admin'. Se a tabela estiver vazia, permite o usuário autenticado.
-    const { count: totalRoles } = await supabase
-      .from("user_roles")
-      .select("*", { count: "exact", head: true });
-
-    if (totalRoles && totalRoles > 0 && roleData?.role !== "admin") {
-      return {
-        valido: false,
-        erro: "O usuário autenticado não possui privilégios de Administrador.",
-      };
-    }
-
-    // Busca o nome no profile
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("nome")
-      .eq("id", data.user.id)
-      .maybeSingle();
-
+    const adminNome = res.admin.nome || emailLimpo.split("@")[0] || "Administrador";
     return {
       valido: true,
-      admin: {
-        id: data.user.id,
-        nome: profile?.nome || data.user.user_metadata?.nome || emailLimpo,
-        email: emailLimpo,
-      },
+      admin: { id: res.admin.id, nome: adminNome, email: res.admin.email },
+      adminId: res.admin.id,
+      adminNome,
+      adminEmail: res.admin.email,
     };
-  } catch (err: any) {
-    return {
-      valido: false,
-      erro: err?.message || "Falha na validação das credenciais do administrador.",
-    };
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Falha na validação das credenciais do administrador.";
+    return { valido: false, erro: message };
   }
 }
 
 /**
- * Executa a reabertura oficial da Ordem de Serviço com registro de auditoria
+ * Executa a reabertura oficial da Ordem de Serviço com registro de auditoria no PostgreSQL
  */
 export async function reabrirOrdemServico({
   osId,
-  numeroOS,
+  numeroOS: _numeroOS,
   statusAnterior,
   novoStatus,
   motivo,
   adminNome,
   adminEmail,
-  adminId,
-  solicitanteNome,
-  solicitanteId,
+  adminId: _adminId,
+  solicitanteNome: _solicitanteNome,
+  solicitanteId: _solicitanteId,
 }: {
   osId: string;
   numeroOS: string;
@@ -186,41 +126,25 @@ export async function reabrirOrdemServico({
   motivo: string;
   adminNome: string;
   adminEmail: string;
-  adminId?: string;
+  adminId?: string | undefined;
   solicitanteNome: string;
-  solicitanteId?: string;
+  solicitanteId?: string | undefined;
 }) {
-  // 1. Busca os dados atuais da OS para atualizar estado físico
-  const { data: os, error: fetchError } = await supabase
-    .from("ordens_servico")
-    .select("estado_fisico")
-    .eq("id", osId)
-    .single();
-
-  if (fetchError || !os) {
+  const detalhe = await apiFetch<{ ordem: { estado_fisico: string | null } }>(
+    `/api/ordens/${encodeURIComponent(osId)}`,
+  );
+  if (!detalhe?.ordem) {
     throw new Error("Ordem de serviço não encontrada para reabertura.");
   }
 
   const { conferencia, observacoes, midias, assinaturaAutorizacao, encerramento } =
-    deserializarEstadoEConferencia(os.estado_fisico);
+    deserializarEstadoEConferencia(detalhe.ordem.estado_fisico);
 
-  const novoRegistroReabertura: ReaberturaRegistro = {
-    dataHora: new Date().toISOString(),
-    autorizadoPorAdminNome: adminNome,
-    autorizadoPorAdminEmail: adminEmail,
-    autorizadoPorAdminId: adminId,
-    solicitanteNome,
-    solicitanteId,
-    motivo: motivo.trim(),
-    statusAnterior,
-    novoStatus,
-  };
-
-  // Se houver encerramento anterior, registra a reabertura
+  const agoraIso = new Date().toISOString();
   const encerramentoAtualizado = encerramento
     ? {
         ...encerramento,
-        reabertoEm: novoRegistroReabertura.dataHora,
+        reabertoEm: agoraIso,
         reabertoPor: adminNome,
         motivoReabertura: motivo.trim(),
       }
@@ -234,34 +158,24 @@ export async function reabrirOrdemServico({
     encerramentoAtualizado,
   );
 
-  // 2. Atualiza a ordem de serviço no banco
-  const { error: updateError } = await supabase
-    .from("ordens_servico")
-    .update({
-      status: novoStatus,
-      entregue_em: null, // Anula entrega para que volte a ficar ativa na bancada
+  const tokenValido =
+    ultimoAdminAutorizado &&
+    ultimoAdminAutorizado.email === adminEmail.trim().toLowerCase() &&
+    ultimoAdminAutorizado.exp > Date.now()
+      ? ultimoAdminAutorizado.token
+      : undefined;
+
+  await apiFetch(`/api/ordens/${encodeURIComponent(osId)}/reabrir`, {
+    method: "POST",
+    json: {
+      adminEmail,
+      adminToken: tokenValido,
+      motivo: motivo.trim() || `Reabertura de ${statusAnterior} para ${novoStatus}`,
+      novoStatus,
       estado_fisico: novoEstadoFisico,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", osId);
-
-  if (updateError) {
-    throw new Error(`Erro ao atualizar ordem de serviço: ${updateError.message}`);
-  }
-
-  // 3. Registra no histórico da OS
-  const textoHistorico =
-    adminId && solicitanteId && adminId !== solicitanteId
-      ? `Reabertura de OS autorizada pelo Administrador ${adminNome} (${adminEmail}) a pedido de ${solicitanteNome}. Motivo: ${motivo.trim()}`
-      : `Reabertura de OS autorizada pelo Administrador ${adminNome}. Motivo: ${motivo.trim()}`;
-
-  await supabase.from("os_historico").insert({
-    os_id: osId,
-    status: novoStatus,
-    observacao: textoHistorico,
-    usuario_id: solicitanteId || adminId || null,
-    usuario_nome: solicitanteNome || adminNome,
+    },
   });
 
+  ultimoAdminAutorizado = null;
   return { sucesso: true, novoStatus };
 }

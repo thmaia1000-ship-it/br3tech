@@ -1,5 +1,5 @@
-import { createFileRoute, Link, useNavigate, redirect } from "@tanstack/react-router";
-import { Clock, Eye, EyeOff } from "lucide-react";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { Clock, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -8,7 +8,7 @@ import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { supabase } from "@/integrations/supabase/client";
+import { bootstrapFirstAdmin, getSessionInfo, loginWithPassword } from "@/lib/api-client";
 import {
   consumirMotivoInatividade,
   desconectarSeSessaoExpirou,
@@ -26,30 +26,30 @@ export const Route = createFileRoute("/auth")({
   ssr: false,
   validateSearch: authSearchSchema,
   beforeLoad: async ({ search }) => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined") {
+      return { precisaPrimeiroAdmin: false };
+    }
 
-    const { data: sess } = await supabase.auth.getSession();
-    let user = sess?.session?.user ?? null;
+    const sess = await getSessionInfo().catch(() => ({
+      user: null,
+      authenticated: false,
+      precisaPrimeiroAdmin: false,
+    }));
 
-    if (!user) {
-      const { data, error } = await supabase.auth.getUser();
-      if (!error && data.user) {
-        user = data.user;
+    if (sess.user) {
+      if (await desconectarSeSessaoExpirou()) {
+        return { precisaPrimeiroAdmin: false };
       }
+
+      if (obterUltimaInteracao() === null) {
+        registrarInteracao(true);
+      }
+
+      const destino = (search as { returnTo?: string })?.returnTo || "/painel";
+      throw redirect({ to: destino as never });
     }
 
-    if (!user) return;
-
-    if (await desconectarSeSessaoExpirou()) {
-      return;
-    }
-
-    if (obterUltimaInteracao() === null) {
-      registrarInteracao(true);
-    }
-
-    const destino = (search as any)?.returnTo || "/painel";
-    throw redirect({ to: destino });
+    return { precisaPrimeiroAdmin: sess.precisaPrimeiroAdmin };
   },
   head: () => ({
     meta: [
@@ -65,14 +65,22 @@ export const Route = createFileRoute("/auth")({
 const emailSchema = z.string().trim().email("Informe um e-mail válido").max(255);
 const senhaSchema = z.string().min(8, "A senha precisa ter pelo menos 8 caracteres").max(72);
 
-type Modo = "login" | "recuperar";
+type Modo = "login" | "recuperar" | "bootstrap";
 
 function Acesso() {
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const [modo, setModo] = useState<Modo>("login");
+  const routeCtx = Route.useRouteContext();
+  const [modo, setModo] = useState<Modo>(() =>
+    routeCtx?.precisaPrimeiroAdmin ? "bootstrap" : "login",
+  );
+  const [precisaPrimeiroAdmin, setPrecisaPrimeiroAdmin] = useState(
+    Boolean(routeCtx?.precisaPrimeiroAdmin),
+  );
+  const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
+  const [confirmaSenha, setConfirmaSenha] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
@@ -87,9 +95,41 @@ function Acesso() {
     }
   }, [search.motivo]);
 
+  useEffect(() => {
+    getSessionInfo()
+      .then((info) => {
+        setPrecisaPrimeiroAdmin(info.precisaPrimeiroAdmin);
+        if (info.precisaPrimeiroAdmin) {
+          setModo("bootstrap");
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  async function redirecionarPosLogin() {
+    limparMotivoInatividade();
+    registrarInteracao(true);
+    const destino = (search as { returnTo?: string })?.returnTo || "/painel";
+    try {
+      await navigate({ to: destino as never, replace: true });
+    } catch {
+      window.location.replace(destino);
+    }
+    setTimeout(() => {
+      if (window.location.pathname === "/auth") {
+        window.location.replace(destino);
+      }
+    }, 150);
+  }
+
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
     setErro(null);
+
+    if (modo === "recuperar") {
+      setModo("login");
+      return;
+    }
 
     const emailLimpo = email.trim().toLowerCase();
     const emailOk = emailSchema.safeParse(emailLimpo);
@@ -98,67 +138,53 @@ function Acesso() {
       return;
     }
 
+    const senhaOk = senhaSchema.safeParse(senha);
+    if (!senhaOk.success) {
+      setErro(senhaOk.error.issues[0]!.message);
+      return;
+    }
+
+    if (modo === "bootstrap") {
+      const nomeLimpo = nome.trim();
+      if (nomeLimpo.length < 2) {
+        setErro("Informe seu nome completo (mínimo 2 caracteres).");
+        return;
+      }
+      if (senha !== confirmaSenha) {
+        setErro("As senhas digitadas não coincidem.");
+        return;
+      }
+
+      setEnviando(true);
+      try {
+        await bootstrapFirstAdmin({
+          nome: nomeLimpo,
+          email: emailOk.data,
+          senha,
+        });
+        toast.success("Administrador inicial criado! Acesso liberado.");
+        await redirecionarPosLogin();
+      } catch (err) {
+        setErro(err instanceof Error ? err.message : "Erro ao criar administrador inicial.");
+      } finally {
+        setEnviando(false);
+      }
+      return;
+    }
+
     setEnviando(true);
     try {
-      if (modo === "recuperar") {
-        const { error } = await supabase.auth.resetPasswordForEmail(emailOk.data, {
-          redirectTo: `${window.location.origin}/redefinir-senha`,
-        });
-        if (error) throw error;
-        toast.success("Enviamos um link de recuperação para o seu e-mail.");
-        setModo("login");
-        return;
-      }
-
-      const senhaOk = senhaSchema.safeParse(senha);
-      if (!senhaOk.success) {
-        setErro(senhaOk.error.issues[0]!.message);
-        return;
-      }
-
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: emailOk.data,
-        password: senha,
-      });
-      if (error) {
-        const msg = error.message.toLowerCase();
-        setErro(
-          msg.includes("invalid")
-            ? "E-mail ou senha incorretos."
-            : msg.includes("email not confirmed")
-              ? "E-mail ainda não confirmado. Verifique sua caixa de entrada."
-              : msg.includes("failed to fetch")
-                ? "Erro de conexão com o servidor de autenticação. Verifique sua conexão e tente novamente."
-                : error.message,
-        );
-        return;
-      }
-      if (!data.session?.user) {
+      const { user } = await loginWithPassword(emailOk.data, senha);
+      if (!user) {
         setErro("Não foi possível iniciar sua sessão. Tente entrar novamente.");
         return;
       }
-
-      limparMotivoInatividade();
-      registrarInteracao(true);
       toast.success("Bem-vindo de volta!");
-      const destino = (search as { returnTo?: string })?.returnTo || "/painel";
-      try {
-        await navigate({ to: destino as any, replace: true });
-      } catch {
-        window.location.replace(destino);
-      }
-      setTimeout(() => {
-        if (window.location.pathname === "/auth") {
-          window.location.replace(destino);
-        }
-      }, 150);
+      await redirecionarPosLogin();
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Não foi possível concluir. Tente novamente.";
+      const msg = err instanceof Error ? err.message : "Não foi possível concluir. Tente novamente.";
       if (msg.toLowerCase().includes("failed to fetch")) {
-        setErro(
-          "Não foi possível conectar ao servidor de login. Verifique sua conexão ou tente novamente.",
-        );
+        setErro("Não foi possível conectar ao servidor de login. Verifique sua conexão ou tente novamente.");
       } else {
         setErro(msg);
       }
@@ -167,7 +193,12 @@ function Acesso() {
     }
   }
 
-  const titulo = modo === "login" ? "Entrar no sistema" : "Recuperar senha";
+  const titulo =
+    modo === "bootstrap"
+      ? "Criar Primeiro Administrador"
+      : modo === "recuperar"
+        ? "Recuperar senha"
+        : "Entrar no sistema";
 
   return (
     <div className="flex min-h-screen flex-col bg-transparent">
@@ -184,11 +215,23 @@ function Acesso() {
           <div className="text-center">
             <h1 className="text-xl font-bold">{titulo}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              {modo === "recuperar"
-                ? "Informe seu e-mail para receber o link de redefinição."
-                : "Área restrita à equipe da BR3 Tech."}
+              {modo === "bootstrap"
+                ? "Banco conectado sem usuários cadastrados. Configure o administrador principal da BR3 Tech."
+                : modo === "recuperar"
+                  ? "Solicite um link temporário de redefinição ao Administrador."
+                  : "Área restrita à equipe da BR3 Tech."}
             </p>
           </div>
+
+          {modo === "bootstrap" && (
+            <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+              <p className="leading-relaxed">
+                Banco PostgreSQL próprio pronto. Esta conta inicial receberá permissão{" "}
+                <strong>Administrador</strong> e poderá cadastrar toda a equipe.
+              </p>
+            </div>
+          )}
 
           {expirouPorInatividade && modo === "login" && (
             <div
@@ -203,20 +246,47 @@ function Acesso() {
             </div>
           )}
 
-          <form onSubmit={enviar} className="mt-6 grid gap-4">
-            <div className="grid gap-1.5">
-              <Label htmlFor="email">E-mail</Label>
-              <Input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                maxLength={255}
-                autoComplete="email"
-              />
+          {modo === "recuperar" ? (
+            <div className="mt-5 grid gap-4">
+              <div className="rounded-xl border border-border/70 bg-secondary/40 p-3.5 text-xs leading-relaxed text-muted-foreground">
+                Por segurança neste ambiente self-hosted no Render, a redefinição de senha não
+                depende de provedor externo de e-mail. Peça a um{" "}
+                <strong className="text-foreground">Administrador</strong> da BR3 Tech para abrir{" "}
+                <strong className="text-foreground">Usuários → Redefinir Senha</strong> e enviar
+                seu link temporário de acesso.
+              </div>
+              <Button type="button" onClick={() => setModo("login")}>
+                Voltar para o login
+              </Button>
             </div>
+          ) : (
+            <form onSubmit={enviar} className="mt-6 grid gap-4">
+              {modo === "bootstrap" && (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="nome">Nome do administrador</Label>
+                  <Input
+                    id="nome"
+                    value={nome}
+                    onChange={(e) => setNome(e.target.value)}
+                    maxLength={120}
+                    autoComplete="name"
+                    placeholder="Ex: Thiago Maia"
+                  />
+                </div>
+              )}
 
-            {modo !== "recuperar" && (
+              <div className="grid gap-1.5">
+                <Label htmlFor="email">E-mail</Label>
+                <Input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  maxLength={255}
+                  autoComplete="email"
+                />
+              </div>
+
               <div className="grid gap-1.5">
                 <Label htmlFor="senha">Senha</Label>
                 <div className="relative">
@@ -226,7 +296,7 @@ function Acesso() {
                     value={senha}
                     onChange={(e) => setSenha(e.target.value)}
                     maxLength={72}
-                    autoComplete="current-password"
+                    autoComplete={modo === "bootstrap" ? "new-password" : "current-password"}
                     className="pr-10"
                   />
                   <button
@@ -241,33 +311,39 @@ function Acesso() {
                   </button>
                 </div>
               </div>
-            )}
 
-            {erro && (
-              <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {erro}
-              </p>
-            )}
+              {modo === "bootstrap" && (
+                <div className="grid gap-1.5">
+                  <Label htmlFor="confirma-senha">Confirmar senha</Label>
+                  <Input
+                    id="confirma-senha"
+                    type={mostrarSenha ? "text" : "password"}
+                    value={confirmaSenha}
+                    onChange={(e) => setConfirmaSenha(e.target.value)}
+                    maxLength={72}
+                    autoComplete="new-password"
+                  />
+                </div>
+              )}
 
-            <Button type="submit" disabled={enviando}>
-              {enviando ? "Aguarde..." : modo === "login" ? "Entrar" : "Enviar link"}
-            </Button>
-          </form>
+              {erro && (
+                <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  {erro}
+                </p>
+              )}
 
-          <div className="mt-5 grid gap-2 text-sm">
-            {modo !== "login" && (
-              <button
-                type="button"
-                className="text-left font-medium text-primary hover:underline"
-                onClick={() => {
-                  setErro(null);
-                  setModo("login");
-                }}
-              >
-                Voltar para o login
-              </button>
-            )}
-            {modo === "login" && (
+              <Button type="submit" disabled={enviando}>
+                {enviando
+                  ? "Aguarde..."
+                  : modo === "bootstrap"
+                    ? "Criar administrador e entrar"
+                    : "Entrar"}
+              </Button>
+            </form>
+          )}
+
+          {!precisaPrimeiroAdmin && modo === "login" && (
+            <div className="mt-5 grid gap-2 text-sm">
               <button
                 type="button"
                 className="text-left font-medium text-primary hover:underline"
@@ -278,8 +354,8 @@ function Acesso() {
               >
                 Esqueci minha senha
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

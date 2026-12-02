@@ -1,4 +1,4 @@
-# Imagem oficial Bun baseada em Debian (glibc) compativel com o Google Cloud Run e gVisor
+# Stage 1: Compilacao do frontend React + servidor Nitro/TanStack Start com Bun
 FROM oven/bun:1.2 AS builder
 
 WORKDIR /app
@@ -6,34 +6,25 @@ WORKDIR /app
 # Copia manifestos de pacotes
 COPY package.json bun.lock* ./
 
-# Instala todas as dependências
+# Instala todas as dependencias
 RUN bun install --frozen-lockfile || bun install
 
-# Copia código-fonte
+# Copia codigo-fonte
 COPY . .
 
-# Argumentos de build do Vite / Supabase
-ARG VITE_SUPABASE_URL=https://wfugtqltzfmisynurfil.supabase.co
-ARG VITE_SUPABASE_ANON_KEY=sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd
-ARG VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_7kYdbVZuWRUcV74lWkL_0g_f3JHaWUd
-ARG VITE_SUPABASE_PROJECT_ID=wfugtqltzfmisynurfil
-
-ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
-    VITE_SUPABASE_ANON_KEY=$VITE_SUPABASE_ANON_KEY \
-    VITE_SUPABASE_PUBLISHABLE_KEY=$VITE_SUPABASE_PUBLISHABLE_KEY \
-    VITE_SUPABASE_PROJECT_ID=$VITE_SUPABASE_PROJECT_ID \
-    NITRO_PRESET=node-server \
+ENV NITRO_PRESET=node-server \
     NODE_ENV=production
 
-# Compila o projeto com preset de servidor universal
+# Compila o projeto com preset Node Server
 RUN bun run build
 
-# Stage 2: Runtime estavel Node.js 20 LTS (V8 engine que executa TanStack Start sem SyntaxError)
+# Stage 2: Runtime estavel Node.js 20 LTS para Render.com
 FROM node:20-slim AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production \
+    PORT=8080 \
     HOST=0.0.0.0 \
     NITRO_HOST=0.0.0.0
 
@@ -41,5 +32,5 @@ COPY --from=builder /app ./
 
 EXPOSE 8080
 
-# Inicia o entrypoint com Node.js nativo
+# Inicia o entrypoint Node conectado ao PostgreSQL (DATABASE_URL no Render)
 CMD ["node", "start-server.js"]

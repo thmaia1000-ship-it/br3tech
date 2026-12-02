@@ -4,7 +4,7 @@ import { AlertTriangle, CalendarClock, FileSpreadsheet, Plus } from "lucide-reac
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import { ABERTAS, moeda, dataCurta, STATUS_LABEL, type OsStatus } from "@/lib/br3";
 
 export const Route = createFileRoute("/_authenticated/painel")({
@@ -31,26 +31,15 @@ function Painel() {
     queryKey: ["painel"],
     queryFn: async () => {
       try {
-        const [ordens, pecas, orcamentos] = await Promise.all([
-          supabase
-            .from("ordens_servico")
-            .select(
-              "id, numero, status, prazo, valor_pecas, valor_mao_obra, entregue_em, clientes(nome)",
-            )
-            .order("created_at", { ascending: false }),
-          supabase.from("pecas").select("id, nome, quantidade, quantidade_minima"),
-          supabase.from("orcamentos").select("id, status, valor_total").is("deleted_at", null),
-        ]);
-        if (ordens.error) {
-          console.warn("Aviso ao carregar ordens de serviço no painel:", ordens.error);
-        }
-        if (pecas.error) {
-          console.warn("Aviso ao carregar peças no painel:", pecas.error);
-        }
+        const res = await apiFetch<{
+          ordens: Array<any>;
+          pecas: Array<any>;
+          orcamentos: Array<any>;
+        }>("/api/painel");
         return {
-          ordens: ordens.data || [],
-          pecas: pecas.data || [],
-          orcamentos: orcamentos.error ? [] : orcamentos.data || [],
+          ordens: res.ordens || [],
+          pecas: res.pecas || [],
+          orcamentos: res.orcamentos || [],
         };
       } catch (err) {
         console.error("Falha ao carregar dados do painel:", err);

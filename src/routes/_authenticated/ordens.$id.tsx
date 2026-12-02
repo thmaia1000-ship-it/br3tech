@@ -34,7 +34,7 @@ import { ModalEncerramentoOS } from "@/components/ModalEncerramentoOS";
 import { ReciboImpressoModal } from "@/components/ReciboImpressoModal";
 import { ModalReaberturaOS } from "@/components/ModalReaberturaOS";
 import { ModalGoogleAIStudio } from "@/components/ModalGoogleAIStudio";
-import { supabase } from "@/integrations/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import {
   deserializarEstadoEConferencia,
   serializarEstadoEConferencia,
@@ -108,21 +108,13 @@ function DetalheOS() {
   const { data, isLoading } = useQuery({
     queryKey: ["os", id],
     queryFn: async () => {
-      const [os, hist] = await Promise.all([
-        supabase
-          .from("ordens_servico")
-          .select("*, clientes(id, nome, telefone, email), profiles(nome)")
-          .eq("id", id)
-          .maybeSingle(),
-        supabase
-          .from("os_historico")
-          .select("*")
-          .eq("os_id", id)
-          .order("created_at", { ascending: false }),
-      ]);
-      if (os.error) throw os.error;
-      if (hist.error) throw hist.error;
-      return { os: os.data, historico: hist.data };
+      const res = await apiFetch<{ ordem: any; historico: any[] }>(
+        `/api/ordens/${encodeURIComponent(id)}`,
+      );
+      return {
+        os: res.ordem,
+        historico: [...(res.historico ?? [])].reverse(),
+      };
     },
   });
 
@@ -132,28 +124,16 @@ function DetalheOS() {
     if (!os) return;
     setSalvando(true);
     try {
-      const { data: user } = await supabase.auth.getUser();
-      const { error } = await supabase
-        .from("ordens_servico")
-        .update({
+      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+        method: "PATCH",
+        json: {
           status: novo,
           entregue_em: novo === "entregue" ? new Date().toISOString() : os.entregue_em,
-        })
-        .eq("id", os.id);
-      if (error) throw error;
-
-      const { data: perfil } = await supabase
-        .from("profiles")
-        .select("nome")
-        .eq("id", user.user?.id ?? "")
-        .maybeSingle();
-
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: novo,
-        observacao: observacao.trim().slice(0, 500) || null,
-        usuario_id: user.user?.id ?? null,
-        usuario_nome: perfil?.nome ?? user.user?.email ?? null,
+          historico: {
+            status: novo,
+            observacao: observacao.trim().slice(0, 500) || null,
+          },
+        },
       });
 
       setObservacao("");
@@ -208,7 +188,6 @@ function DetalheOS() {
 
   async function salvarEncerramento(novoEncerramento: EncerramentoOS) {
     if (!os) return;
-    const { data: user } = await supabase.auth.getUser();
     const novoEstadoFisico = serializarEstadoEConferencia(
       conferencia,
       observacoesFisicas,
@@ -217,12 +196,10 @@ function DetalheOS() {
       novoEncerramento,
     );
 
-    const { error } = await supabase
-      .from("ordens_servico")
-      .update({ estado_fisico: novoEstadoFisico })
-      .eq("id", os.id);
-
-    if (error) throw error;
+    await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+      method: "PATCH",
+      json: { estado_fisico: novoEstadoFisico },
+    });
     queryClient.invalidateQueries({ queryKey: ["os", id] });
   }
 
@@ -230,33 +207,21 @@ function DetalheOS() {
     if (!os) return;
     setSalvando(true);
     try {
-      const { data: user } = await supabase.auth.getUser();
-      const { data: perfil } = await supabase
-        .from("profiles")
-        .select("nome")
-        .eq("id", user.user?.id ?? "")
-        .maybeSingle();
-
-      const { error } = await supabase
-        .from("ordens_servico")
-        .update({
-          status: "entregue",
-          entregue_em: new Date().toISOString(),
-        })
-        .eq("id", os.id);
-      if (error) throw error;
-
       let msgObs = "Ordem de serviço concluída e entregue ao cliente.";
       if (dadosPagamento) {
         msgObs = `OS concluída com faturamento de ${moeda(dadosPagamento.valorPago)} (${TIPOS_PAGAMENTO_OS_LABELS[dadosPagamento.tipo]}) via ${FORMAS_PAGAMENTO_LABELS[dadosPagamento.forma]}.${dadosPagamento.reciboNumero ? ` Recibo nº ${dadosPagamento.reciboNumero}.` : ""}`;
       }
 
-      await supabase.from("os_historico").insert({
-        os_id: os.id,
-        status: "entregue",
-        observacao: msgObs,
-        usuario_id: user.user?.id ?? null,
-        usuario_nome: perfil?.nome ?? user.user?.email ?? null,
+      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+        method: "PATCH",
+        json: {
+          status: "entregue",
+          entregue_em: new Date().toISOString(),
+          historico: {
+            status: "entregue",
+            observacao: msgObs,
+          },
+        },
       });
 
       queryClient.invalidateQueries({ queryKey: ["os", id] });
@@ -313,12 +278,10 @@ function DetalheOS() {
         encerramento,
       );
 
-      const { error } = await supabase
-        .from("ordens_servico")
-        .update({ estado_fisico: novoEstadoFisico })
-        .eq("id", os.id);
-
-      if (error) throw error;
+      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+        method: "PATCH",
+        json: { estado_fisico: novoEstadoFisico },
+      });
       queryClient.invalidateQueries({ queryKey: ["os", id] });
       toast.success("Evidências fotográficas salvas com sucesso!");
     } catch (err) {
@@ -1403,19 +1366,14 @@ function DetalheOS() {
         onAplicarLaudo={async (textoLaudo) => {
           setObservacao((prev) => (prev ? `${prev}\n\n${textoLaudo}` : textoLaudo));
           try {
-            const { data: user } = await supabase.auth.getUser();
-            const { data: perfil } = await supabase
-              .from("profiles")
-              .select("nome")
-              .eq("id", user.user?.id ?? "")
-              .maybeSingle();
-
-            await supabase.from("os_historico").insert({
-              os_id: os.id,
-              status: status,
-              observacao: `[Laudo Pericial Google AI Studio]\n${textoLaudo}`.slice(0, 500),
-              usuario_id: user.user?.id ?? null,
-              usuario_nome: perfil?.nome ?? "Google AI Studio",
+            await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
+              method: "PATCH",
+              json: {
+                historico: {
+                  status,
+                  observacao: `[Laudo Pericial Google AI Studio]\n${textoLaudo}`.slice(0, 500),
+                },
+              },
             });
             queryClient.invalidateQueries({ queryKey: ["os", id] });
             toast.success("Laudo do Gemini salvo no histórico da OS!");
