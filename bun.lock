@@ -5,6 +5,7 @@
     "": {
       "name": "br3tech",
       "dependencies": {
+        "@electric-sql/pglite": "^0.6.1",
         "@hookform/resolvers": "^5.2.2",
         "@radix-ui/react-accordion": "^1.2.12",
         "@radix-ui/react-alert-dialog": "^1.1.15",
@@ -62,7 +63,6 @@
         "zod": "^3.25.76",
       },
       "devDependencies": {
-        "@electric-sql/pglite": "^0.6.1",
         "@eslint/js": "^9.32.0",
         "@lovable.dev/vite-tanstack-config": "^2.24.0",
         "@types/node": "^22.16.5",

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Database, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { OrcamentoFormulario } from "@/components/OrcamentoFormulario";
@@ -48,15 +48,6 @@ function NovoOrcamentoPage() {
         </div>
       ) : data ? (
         <div className="space-y-4">
-          {data.migrationPendente && (
-            <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 flex items-start gap-3 text-xs">
-              <Database className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
-              <span className="text-muted-foreground">
-                Banco PostgreSQL inicializando as tabelas do módulo de Orçamentos. Recarregue a página em instantes caso o erro persista.
-              </span>
-            </div>
-          )}
-
           <OrcamentoFormulario
             modo="criar"
             usuarioAtualId={data.contextoUsuario.userId}

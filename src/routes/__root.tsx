@@ -173,8 +173,20 @@ function RootComponent() {
 
   useEffect(() => {
     setMounted(true);
+    let onControllerChange: (() => void) | undefined;
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let swReloaded = false;
+      onControllerChange = () => {
+        if (!hadController || swReloaded) return;
+        swReloaded = true;
+        window.location.reload();
+      };
+      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     }
 
     const unsubscribe = subscribeAuth((event) => {
@@ -182,7 +194,12 @@ function RootComponent() {
       router.invalidate();
       if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
     });
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      if (onControllerChange && typeof window !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
+      }
+    };
   }, [router, queryClient]);
 
   return (

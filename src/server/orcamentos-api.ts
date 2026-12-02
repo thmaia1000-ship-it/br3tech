@@ -343,7 +343,6 @@ export async function listarOrcamentosDashboardDb(
   const inicio = (pagina - 1) * porPagina;
 
   return {
-    migrationPendente: false,
     contextoUsuario: ctx,
     indicadores,
     itens: filtrados.slice(inicio, inicio + porPagina),
@@ -414,7 +413,6 @@ export async function obterDadosFormularioOrcamentoDb(ctx: ContextoUsuario, orca
   }
 
   return {
-    migrationPendente: false,
     contextoUsuario: ctx,
     empresa,
     clientes: clientesRes.rows,

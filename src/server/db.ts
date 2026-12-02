@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 
@@ -56,18 +57,34 @@ type DriverState =
 let driverState: DriverState | null = null;
 let readyPromise: Promise<void> | null = null;
 
+function sanitizeConnectionStringForSsl(connectionString: string): string {
+  try {
+    const u = new URL(connectionString);
+    if (u.searchParams.has("sslmode") && u.searchParams.get("sslmode")?.toLowerCase() !== "disable") {
+      u.searchParams.delete("sslmode");
+      u.searchParams.delete("ssl");
+      u.searchParams.delete("uselibpqcompat");
+      return u.toString();
+    }
+    return connectionString;
+  } catch {
+    return connectionString;
+  }
+}
+
 async function createDriver(): Promise<DriverState> {
   configurePgTypes();
   const databaseUrl = process.env["DATABASE_URL"]?.trim();
 
   if (databaseUrl) {
     const useSsl = shouldUseSsl(databaseUrl);
+    const cleanedUrl = useSsl ? sanitizeConnectionStringForSsl(databaseUrl) : databaseUrl;
     const buildPool = (ssl: pg.PoolConfig["ssl"]) =>
       new pg.Pool({
-        connectionString: databaseUrl,
+        connectionString: cleanedUrl,
         max: Number(process.env["PG_POOL_MAX"] || 10),
         idleTimeoutMillis: 30_000,
-        connectionTimeoutMillis: 10_000,
+        connectionTimeoutMillis: 15_000,
         ssl,
       });
 
@@ -87,10 +104,15 @@ async function createDriver(): Promise<DriverState> {
     }
   }
 
-  // Modo local sem PostgreSQL externo instalado: PGlite em disco (.data/mastertech-pg) ou memória em testes
-  const pgliteDir = process.env["PGLITE_DATA_DIR"] || path.resolve(process.cwd(), ".data", "mastertech-pg");
+  // Modo local sem PostgreSQL externo instalado: PGlite em disco (.data/mastertech-pg ou /tmp se somente-leitura)
+  let pgliteDir = process.env["PGLITE_DATA_DIR"] || path.resolve(process.cwd(), ".data", "mastertech-pg");
   if (!pgliteDir.startsWith("memory://")) {
-    fs.mkdirSync(pgliteDir, { recursive: true });
+    try {
+      fs.mkdirSync(pgliteDir, { recursive: true });
+    } catch {
+      pgliteDir = path.join(os.tmpdir(), "br3tech-pg");
+      fs.mkdirSync(pgliteDir, { recursive: true });
+    }
   }
   const pglitePkg = "@electric-sql/pglite";
   const mod = (await import(/* @vite-ignore */ pglitePkg)) as {

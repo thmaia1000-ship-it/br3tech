@@ -88,6 +88,8 @@ function Acesso() {
     () => search.motivo === "inatividade",
   );
 
+  const [erroServidor, setErroServidor] = useState<string | null>(null);
+
   useEffect(() => {
     const motivoConsumido = consumirMotivoInatividade();
     if (motivoConsumido || search.motivo === "inatividade") {
@@ -98,12 +100,19 @@ function Acesso() {
   useEffect(() => {
     getSessionInfo()
       .then((info) => {
+        setErroServidor(null);
         setPrecisaPrimeiroAdmin(info.precisaPrimeiroAdmin);
         if (info.precisaPrimeiroAdmin) {
           setModo("bootstrap");
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        setErroServidor(
+          err instanceof Error
+            ? err.message
+            : "Não foi possível conectar ao servidor de autenticação / banco de dados.",
+        );
+      });
   }, []);
 
   async function redirecionarPosLogin() {
@@ -230,6 +239,15 @@ function Acesso() {
                 Banco PostgreSQL próprio pronto. Esta conta inicial receberá permissão{" "}
                 <strong>Administrador</strong> e poderá cadastrar toda a equipe.
               </p>
+            </div>
+          )}
+
+          {erroServidor && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              <strong>Erro na inicialização do servidor:</strong> {erroServidor}
             </div>
           )}
 

@@ -13,4 +13,4 @@
 
 ## Architecture rules
 
-- Validate protected-route sessions with `supabase.auth.getUser()`; it rejects stale tokens before private screens render.
+- Validate protected-route sessions with `/api/auth/session` (`getCurrentUser()`), verifying the `HttpOnly` cookie and active PostgreSQL user record before private screens render.

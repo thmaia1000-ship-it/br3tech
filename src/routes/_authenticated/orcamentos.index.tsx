@@ -16,7 +16,6 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  Database,
   DollarSign,
   Edit3,
   Eye,
@@ -455,21 +454,6 @@ function OrcamentosDashboardPage() {
       }
     >
       <div className="grid gap-5">
-        {/* Aviso caso migration ainda não tenha sido aplicada no Supabase */}
-        {data?.migrationPendente && (
-          <div className="rounded-2xl border-2 border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-start gap-3">
-            <Database className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-1 text-xs">
-              <p className="font-bold text-amber-300 text-sm">
-                Estrutura de banco de dados pendente de atualização
-              </p>
-              <p className="text-muted-foreground">
-                As tabelas do módulo de Orçamentos ainda estão sendo inicializadas no PostgreSQL do servidor. Recarregue a página ou verifique a conexão `DATABASE_URL` no Render.
-              </p>
-            </div>
-          </div>
-        )}
-
         {error && (
           <div className="rounded-2xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
             {error instanceof Error ? error.message : "Erro ao carregar módulo de orçamentos."}

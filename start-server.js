@@ -21,7 +21,7 @@ if (fs.existsSync(envPath)) {
       ) {
         val = val.slice(1, -1);
       }
-      if (process.env[key] === undefined) {
+      if (val !== "" && process.env[key] === undefined) {
         process.env[key] = val;
       }
     }
