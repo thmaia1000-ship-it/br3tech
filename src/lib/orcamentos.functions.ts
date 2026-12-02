@@ -1,13 +1,59 @@
-import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { supabase } from "@/integrations/supabase/client";
+import { OS_STATUS } from "@/lib/br3";
 import {
   condicaoComercialModeloSchema,
   empresaConfigSchema,
   orcamentoInputSchema,
   ORCAMENTO_STATUS_LIST,
 } from "@/lib/orcamentos-calculos";
-import { OS_STATUS } from "@/lib/br3";
+import {
+  alterarStatusOrcamentoServer,
+  cadastrarServicoCatalogoServer,
+  converterOrcamentoEmOSServer,
+  converterOrcamentoEmVendaServer,
+  duplicarOrcamentoServer,
+  excluirModeloCondicaoComercialServer,
+  excluirOrcamentoServer,
+  gerarTokenCompartilhamentoServer,
+  listarOrcamentosDashboardServer,
+  marcarNotificacaoOrcamentoLidaServer,
+  obterDadosFormularioOrcamentoServer,
+  obterOrcamentoDetalheServer,
+  obterOrcamentoPublicoServer,
+  responderOrcamentoPublicoServer,
+  revogarTokenCompartilhamentoServer,
+  salvarEmpresaConfigServer,
+  salvarModeloCondicaoComercialServer,
+  salvarOrcamentoServer,
+} from "@/lib/orcamentos-service";
+
+function parseInput<T extends z.ZodTypeAny>(schema: T, input: unknown): z.output<T> {
+  const res = schema.safeParse(input);
+  if (!res.success) {
+    const msg = res.error.issues
+      .map((i) => i.message)
+      .filter(Boolean)
+      .join(" · ");
+    throw new Error(msg || "Dados inválidos informados.");
+  }
+  return res.data;
+}
+
+async function obterSessaoAutenticada() {
+  const { data: sessData } = await supabase.auth.getSession();
+  const userSess = sessData?.session?.user;
+  if (userSess?.id) {
+    return { client: supabase, userId: userSess.id };
+  }
+
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data?.user?.id) {
+    throw new Error("Sessão expirada ou não autenticada. Faça login novamente.");
+  }
+
+  return { client: supabase, userId: data.user.id };
+}
 
 const filtrosDashboardSchema = z
   .object({
@@ -33,65 +79,58 @@ const filtrosDashboardSchema = z
   })
   .optional();
 
-export const listarOrcamentosDashboardFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof filtrosDashboardSchema>) => filtrosDashboardSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { listarOrcamentosDashboardServer } = await import("@/server/orcamentos.server");
-    const filtros = data ?? {};
-    return listarOrcamentosDashboardServer(context.supabase, context.userId, {
-      busca: filtros.busca,
-      status: filtros.status,
-      responsavelId: filtros.responsavelId || undefined,
-      dataInicio: filtros.dataInicio || undefined,
-      dataFim: filtros.dataFim || undefined,
-      ordenarPor: filtros.ordenarPor,
-      ordemDirecao: filtros.ordemDirecao,
-      pagina: filtros.pagina,
-      porPagina: filtros.porPagina,
-    });
+export async function listarOrcamentosDashboardFn(opts?: {
+  data?: z.input<typeof filtrosDashboardSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const filtros = parseInput(filtrosDashboardSchema, opts?.data) ?? {};
+  return listarOrcamentosDashboardServer(client, userId, {
+    busca: filtros.busca,
+    status: filtros.status,
+    responsavelId: filtros.responsavelId || undefined,
+    dataInicio: filtros.dataInicio || undefined,
+    dataFim: filtros.dataFim || undefined,
+    ordenarPor: filtros.ordenarPor,
+    ordemDirecao: filtros.ordemDirecao,
+    pagina: filtros.pagina,
+    porPagina: filtros.porPagina,
   });
+}
 
 const idOpcionalSchema = z.object({ orcamentoId: z.string().uuid().optional() }).optional();
 
-export const obterDadosFormularioOrcamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof idOpcionalSchema>) => idOpcionalSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { obterDadosFormularioOrcamentoServer } = await import("@/server/orcamentos.server");
-    return obterDadosFormularioOrcamentoServer(context.supabase, context.userId, data?.orcamentoId);
-  });
+export async function obterDadosFormularioOrcamentoFn(opts?: {
+  data?: z.input<typeof idOpcionalSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(idOpcionalSchema, opts?.data);
+  return obterDadosFormularioOrcamentoServer(client, userId, data?.orcamentoId);
+}
 
-export const salvarOrcamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof orcamentoInputSchema>) => orcamentoInputSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { salvarOrcamentoServer } = await import("@/server/orcamentos.server");
-    return salvarOrcamentoServer(context.supabase, context.userId, data);
-  });
+export async function salvarOrcamentoFn(opts: { data: z.input<typeof orcamentoInputSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(orcamentoInputSchema, opts.data);
+  return salvarOrcamentoServer(client, userId, data);
+}
 
 const orcamentoIdSchema = z.object({ id: z.string().uuid("ID de orçamento inválido") });
 
-export const obterOrcamentoDetalheFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof orcamentoIdSchema>) => orcamentoIdSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { obterOrcamentoDetalheServer } = await import("@/server/orcamentos.server");
-    return obterOrcamentoDetalheServer(context.supabase, context.userId, data.id);
-  });
+export async function obterOrcamentoDetalheFn(opts: { data: z.input<typeof orcamentoIdSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(orcamentoIdSchema, opts.data);
+  return obterOrcamentoDetalheServer(client, userId, data.id);
+}
 
 const duplicarSchema = z.object({
   orcamentoId: z.string().uuid(),
   modo: z.enum(["copia", "nova_versao"]).default("copia"),
 });
 
-export const duplicarOrcamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof duplicarSchema>) => duplicarSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { duplicarOrcamentoServer } = await import("@/server/orcamentos.server");
-    return duplicarOrcamentoServer(context.supabase, context.userId, data.orcamentoId, data.modo);
-  });
+export async function duplicarOrcamentoFn(opts: { data: z.input<typeof duplicarSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(duplicarSchema, opts.data);
+  return duplicarOrcamentoServer(client, userId, data.orcamentoId, data.modo);
+}
 
 const alterarStatusSchema = z.object({
   orcamentoId: z.string().uuid(),
@@ -100,18 +139,18 @@ const alterarStatusSchema = z.object({
   identificacaoCliente: z.string().trim().max(150).optional(),
 });
 
-export const alterarStatusOrcamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof alterarStatusSchema>) => alterarStatusSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { alterarStatusOrcamentoServer } = await import("@/server/orcamentos.server");
-    return alterarStatusOrcamentoServer(context.supabase, context.userId, {
-      orcamentoId: data.orcamentoId,
-      novoStatus: data.novoStatus,
-      observacao: data.observacao,
-      identificacaoCliente: data.identificacaoCliente,
-    });
+export async function alterarStatusOrcamentoFn(opts: {
+  data: z.input<typeof alterarStatusSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(alterarStatusSchema, opts.data);
+  return alterarStatusOrcamentoServer(client, userId, {
+    orcamentoId: data.orcamentoId,
+    novoStatus: data.novoStatus,
+    observacao: data.observacao,
+    identificacaoCliente: data.identificacaoCliente,
   });
+}
 
 const gerarTokenSchema = z.object({
   orcamentoId: z.string().uuid(),
@@ -119,23 +158,23 @@ const gerarTokenSchema = z.object({
   revogarAnteriores: z.boolean().default(false),
 });
 
-export const gerarTokenCompartilhamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof gerarTokenSchema>) => gerarTokenSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { gerarTokenCompartilhamentoServer } = await import("@/server/orcamentos.server");
-    return gerarTokenCompartilhamentoServer(context.supabase, context.userId, data);
-  });
+export async function gerarTokenCompartilhamentoFn(opts: {
+  data: z.input<typeof gerarTokenSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(gerarTokenSchema, opts.data);
+  return gerarTokenCompartilhamentoServer(client, userId, data);
+}
 
 const revogarTokenSchema = z.object({ tokenId: z.string().uuid() });
 
-export const revogarTokenCompartilhamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof revogarTokenSchema>) => revogarTokenSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { revogarTokenCompartilhamentoServer } = await import("@/server/orcamentos.server");
-    return revogarTokenCompartilhamentoServer(context.supabase, context.userId, data.tokenId);
-  });
+export async function revogarTokenCompartilhamentoFn(opts: {
+  data: z.input<typeof revogarTokenSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(revogarTokenSchema, opts.data);
+  return revogarTokenCompartilhamentoServer(client, userId, data.tokenId);
+}
 
 const converterOSSchema = z.object({
   orcamentoId: z.string().uuid(),
@@ -145,19 +184,17 @@ const converterOSSchema = z.object({
   gerarContasReceber: z.boolean().default(false),
 });
 
-export const converterOrcamentoEmOSFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof converterOSSchema>) => converterOSSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { converterOrcamentoEmOSServer } = await import("@/server/orcamentos.server");
-    return converterOrcamentoEmOSServer(context.supabase, context.userId, {
-      orcamentoId: data.orcamentoId,
-      tecnicoId: data.tecnicoId ?? null,
-      aparelho: data.aparelho ?? null,
-      statusInicial: data.statusInicial,
-      gerarContasReceber: data.gerarContasReceber,
-    });
+export async function converterOrcamentoEmOSFn(opts: { data: z.input<typeof converterOSSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(converterOSSchema, opts.data);
+  return converterOrcamentoEmOSServer(client, userId, {
+    orcamentoId: data.orcamentoId,
+    tecnicoId: data.tecnicoId ?? null,
+    aparelho: data.aparelho ?? null,
+    statusInicial: data.statusInicial,
+    gerarContasReceber: data.gerarContasReceber,
   });
+}
 
 const converterVendaSchema = z.object({
   orcamentoId: z.string().uuid(),
@@ -166,43 +203,39 @@ const converterVendaSchema = z.object({
   baixarEstoque: z.boolean().default(true),
 });
 
-export const converterOrcamentoEmVendaFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof converterVendaSchema>) => converterVendaSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { converterOrcamentoEmVendaServer } = await import("@/server/orcamentos.server");
-    return converterOrcamentoEmVendaServer(context.supabase, context.userId, data);
-  });
+export async function converterOrcamentoEmVendaFn(opts: {
+  data: z.input<typeof converterVendaSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(converterVendaSchema, opts.data);
+  return converterOrcamentoEmVendaServer(client, userId, data);
+}
 
 const excluirOrcamentoSchema = z.object({ orcamentoId: z.string().uuid() });
 
-export const excluirOrcamentoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof excluirOrcamentoSchema>) => excluirOrcamentoSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { excluirOrcamentoServer } = await import("@/server/orcamentos.server");
-    return excluirOrcamentoServer(context.supabase, context.userId, data.orcamentoId);
-  });
+export async function excluirOrcamentoFn(opts: { data: z.input<typeof excluirOrcamentoSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(excluirOrcamentoSchema, opts.data);
+  return excluirOrcamentoServer(client, userId, data.orcamentoId);
+}
 
-export const salvarModeloCondicaoComercialFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof condicaoComercialModeloSchema>) =>
-    condicaoComercialModeloSchema.parse(input),
-  )
-  .handler(async ({ data, context }) => {
-    const { salvarModeloCondicaoComercialServer } = await import("@/server/orcamentos.server");
-    return salvarModeloCondicaoComercialServer(context.supabase, context.userId, data);
-  });
+export async function salvarModeloCondicaoComercialFn(opts: {
+  data: z.input<typeof condicaoComercialModeloSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(condicaoComercialModeloSchema, opts.data);
+  return salvarModeloCondicaoComercialServer(client, userId, data);
+}
 
 const excluirModeloSchema = z.object({ modeloId: z.string().uuid() });
 
-export const excluirModeloCondicaoComercialFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof excluirModeloSchema>) => excluirModeloSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { excluirModeloCondicaoComercialServer } = await import("@/server/orcamentos.server");
-    return excluirModeloCondicaoComercialServer(context.supabase, context.userId, data.modeloId);
-  });
+export async function excluirModeloCondicaoComercialFn(opts: {
+  data: z.input<typeof excluirModeloSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(excluirModeloSchema, opts.data);
+  return excluirModeloCondicaoComercialServer(client, userId, data.modeloId);
+}
 
 const cadastrarServicoSchema = z.object({
   nome: z.string().trim().min(2).max(160),
@@ -213,47 +246,43 @@ const cadastrarServicoSchema = z.object({
   garantia_padrao: z.string().trim().max(120).nullable().optional(),
 });
 
-export const cadastrarServicoCatalogoFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof cadastrarServicoSchema>) => cadastrarServicoSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { cadastrarServicoCatalogoServer } = await import("@/server/orcamentos.server");
-    return cadastrarServicoCatalogoServer(context.supabase, context.userId, {
-      nome: data.nome,
-      codigo: data.codigo ?? null,
-      descricao: data.descricao ?? null,
-      unidade: data.unidade,
-      valor_padrao: data.valor_padrao,
-      garantia_padrao: data.garantia_padrao ?? null,
-    });
+export async function cadastrarServicoCatalogoFn(opts: {
+  data: z.input<typeof cadastrarServicoSchema>;
+}) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(cadastrarServicoSchema, opts.data);
+  return cadastrarServicoCatalogoServer(client, userId, {
+    nome: data.nome,
+    codigo: data.codigo ?? null,
+    descricao: data.descricao ?? null,
+    unidade: data.unidade,
+    valor_padrao: data.valor_padrao,
+    garantia_padrao: data.garantia_padrao ?? null,
   });
+}
 
-export const salvarEmpresaConfigFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof empresaConfigSchema>) => empresaConfigSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { salvarEmpresaConfigServer } = await import("@/server/orcamentos.server");
-    return salvarEmpresaConfigServer(context.supabase, context.userId, data);
-  });
+export async function salvarEmpresaConfigFn(opts: { data: z.input<typeof empresaConfigSchema> }) {
+  const { client, userId } = await obterSessaoAutenticada();
+  const data = parseInput(empresaConfigSchema, opts.data);
+  return salvarEmpresaConfigServer(client, userId, data);
+}
 
 const notifSchema = z.object({ notificacaoId: z.string().uuid().optional() }).optional();
 
-export const marcarNotificacaoOrcamentoLidaFn = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .validator((input: z.input<typeof notifSchema>) => notifSchema.parse(input))
-  .handler(async ({ data, context }) => {
-    const { marcarNotificacaoOrcamentoLidaServer } = await import("@/server/orcamentos.server");
-    return marcarNotificacaoOrcamentoLidaServer(context.supabase, data?.notificacaoId);
-  });
+export async function marcarNotificacaoOrcamentoLidaFn(opts?: {
+  data?: z.input<typeof notifSchema>;
+}) {
+  const { client } = await obterSessaoAutenticada();
+  const data = parseInput(notifSchema, opts?.data);
+  return marcarNotificacaoOrcamentoLidaServer(client, data?.notificacaoId);
+}
 
 const tokenPublicoSchema = z.object({ token: z.string().trim().min(10).max(200) });
 
-export const obterOrcamentoPublicoFn = createServerFn({ method: "POST" })
-  .validator((input: z.input<typeof tokenPublicoSchema>) => tokenPublicoSchema.parse(input))
-  .handler(async ({ data }) => {
-    const { obterOrcamentoPublicoServer } = await import("@/server/orcamentos.server");
-    return obterOrcamentoPublicoServer(data.token);
-  });
+export async function obterOrcamentoPublicoFn(opts: { data: z.input<typeof tokenPublicoSchema> }) {
+  const data = parseInput(tokenPublicoSchema, opts.data);
+  return obterOrcamentoPublicoServer(data.token, supabase);
+}
 
 const responderPublicoSchema = z.object({
   token: z.string().trim().min(10).max(200),
@@ -264,20 +293,19 @@ const responderPublicoSchema = z.object({
   assinaturaDataUrl: z.string().max(500000).nullable().optional(),
 });
 
-export const responderOrcamentoPublicoFn = createServerFn({ method: "POST" })
-  .validator((input: z.input<typeof responderPublicoSchema>) => responderPublicoSchema.parse(input))
-  .handler(async ({ data }) => {
-    const { getRequest } = await import("@tanstack/react-start/server");
-    const { responderOrcamentoPublicoServer } = await import("@/server/orcamentos.server");
-    const req = getRequest();
-    const userAgent = req?.headers?.get("user-agent") ?? null;
-    return responderOrcamentoPublicoServer({
-      token: data.token,
-      decisao: data.decisao,
-      identificacao: data.identificacao,
-      documento: data.documento ?? null,
-      observacoes: data.observacoes ?? null,
-      assinaturaDataUrl: data.assinaturaDataUrl ?? null,
-      userAgent,
-    });
+export async function responderOrcamentoPublicoFn(opts: {
+  data: z.input<typeof responderPublicoSchema>;
+}) {
+  const data = parseInput(responderPublicoSchema, opts.data);
+  const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : null;
+  return responderOrcamentoPublicoServer({
+    token: data.token,
+    decisao: data.decisao,
+    identificacao: data.identificacao,
+    documento: data.documento ?? null,
+    observacoes: data.observacoes ?? null,
+    assinaturaDataUrl: data.assinaturaDataUrl ?? null,
+    userAgent,
+    client: supabase,
   });
+}
