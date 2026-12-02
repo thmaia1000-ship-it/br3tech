@@ -759,6 +759,9 @@ export function OrcamentoFormulario({
                   }}
                   className="h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground"
                 >
+                  {responsavelId && !responsaveis.some((r) => r.id === responsavelId) && (
+                    <option value={responsavelId}>Usuário atual</option>
+                  )}
                   {responsaveis.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.nome}

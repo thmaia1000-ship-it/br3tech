@@ -1,5 +1,34 @@
 // start-server.js - Entrypoint resiliente para Google Cloud Run & Google Cloud
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
+
+// Carrega .env local caso iniciado diretamente via Node.js sem --env-file
+const envPath = path.resolve(process.cwd(), ".env");
+if (fs.existsSync(envPath)) {
+  try {
+    const rawEnv = fs.readFileSync(envPath, "utf8");
+    for (const line of rawEnv.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx <= 0) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      let val = trimmed.slice(eqIdx + 1).trim();
+      if (
+        (val.startsWith('"') && val.endsWith('"')) ||
+        (val.startsWith("'") && val.endsWith("'"))
+      ) {
+        val = val.slice(1, -1);
+      }
+      if (process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  } catch {
+    // Segue com variáveis de ambiente já presentes no processo
+  }
+}
 
 const port = Number.parseInt(process.env.PORT || "3000", 10);
 const host = "0.0.0.0";
