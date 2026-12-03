@@ -1,33 +1,42 @@
-# render.yaml – Render.com Blueprint (100% Web + PostgreSQL no Render)
-# URL atribuída automaticamente pelo Render: https://br3tech.onrender.com
+# render.yaml – Render.com Blueprint (MasterTech / Production: Br3tecnologia + PostgreSQL)
+# Validado conforme https://render.com/schema/render.yaml.json
+version: "1"
 
-databases:
-  # Banco PostgreSQL gerenciado no mesmo painel do Render (sem depender de terceiros).
-  # Observação: no plano free do Render o banco expira após 30 dias; use "basic-256mb" (ou faça backup JSON em /usuarios) para retenção contínua.
-  - name: br3tech-db
-    databaseName: br3tech
-    user: br3tech_user
-    plan: free
-    region: oregon
-
-services:
-  - type: web
-    name: br3tech
-    env: docker
-    healthCheckPath: "/_health"
-    region: oregon
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: br3tech-db
-          property: connectionString
-      - key: AUTH_SECRET
-        generateValue: true
-      - key: NODE_ENV
-        value: "production"
-      - key: NITRO_PRESET
-        value: "node-server"
-      - key: HOST
-        value: "0.0.0.0"
-      - key: NITRO_HOST
-        value: "0.0.0.0"
+projects:
+  - name: MasterTech
+    environments:
+      - name: Production
+        databases:
+          # Banco PostgreSQL gerenciado no mesmo projeto/ambiente do Render (sem depender de terceiros).
+          # Observação: no plano free do Render o banco expira após 30 dias; use um plano pago (ex.: basic-256mb) ou faça backup JSON em /usuarios para retenção contínua.
+          - name: mastertech-db
+            databaseName: mastertech
+            user: mastertech_user
+            plan: free
+            region: oregon
+        services:
+          - type: web
+            name: Br3tecnologia
+            runtime: docker
+            repo: https://github.com/thmaia1000-ship-it/br3tech
+            plan: free
+            region: oregon
+            dockerContext: .
+            dockerfilePath: ./Dockerfile
+            autoDeployTrigger: commit
+            healthCheckPath: /_health
+            envVars:
+              - key: DATABASE_URL
+                fromDatabase:
+                  name: mastertech-db
+                  property: connectionString
+              - key: AUTH_SECRET
+                generateValue: true
+              - key: NODE_ENV
+                value: "production"
+              - key: NITRO_PRESET
+                value: "node-server"
+              - key: HOST
+                value: "0.0.0.0"
+              - key: NITRO_HOST
+                value: "0.0.0.0"
