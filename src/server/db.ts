@@ -72,9 +72,30 @@ function sanitizeConnectionStringForSsl(connectionString: string): string {
   }
 }
 
+function isRenderManagedRuntime(): boolean {
+  return Boolean(process.env["RENDER"] || process.env["RENDER_SERVICE_ID"]);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function createDriver(): Promise<DriverState> {
   configurePgTypes();
   const databaseUrl = process.env["DATABASE_URL"]?.trim();
+  const explicitPgliteDir = process.env["PGLITE_DATA_DIR"]?.trim();
 
   if (databaseUrl) {
     const useSsl = shouldUseSsl(databaseUrl);
@@ -84,7 +105,9 @@ async function createDriver(): Promise<DriverState> {
         connectionString: cleanedUrl,
         max: Number(process.env["PG_POOL_MAX"] || 10),
         idleTimeoutMillis: 30_000,
-        connectionTimeoutMillis: 15_000,
+        connectionTimeoutMillis: 8_000,
+        query_timeout: 15_000,
+        statement_timeout: 15_000,
         ssl,
       });
 
@@ -97,15 +120,29 @@ async function createDriver(): Promise<DriverState> {
       if (useSsl && msg.toLowerCase().includes("does not support ssl")) {
         await pool.end().catch(() => {});
         pool = buildPool(undefined);
-        await pool.query("SELECT 1");
-        return { kind: "pg", pool };
+        try {
+          await pool.query("SELECT 1");
+          return { kind: "pg", pool };
+        } catch (retryErr) {
+          await pool.end().catch(() => {});
+          throw retryErr;
+        }
       }
+      await pool.end().catch(() => {});
       throw err;
     }
   }
 
+  // Em produção no Render (0.1 vCPU / 512MB RAM e disco efêmero), inicializar PGlite WASM em disco
+  // leva dezenas de segundos e esgota memória; exigir DATABASE_URL explícita salvo PGLITE_DATA_DIR informado.
+  if (isRenderManagedRuntime() && !explicitPgliteDir) {
+    throw new Error(
+      "Variável DATABASE_URL não configurada neste serviço Render. Crie ou conecte um banco PostgreSQL no Render (Environment → DATABASE_URL) para iniciar o sistema.",
+    );
+  }
+
   // Modo local sem PostgreSQL externo instalado: PGlite em disco (.data/mastertech-pg ou /tmp se somente-leitura)
-  let pgliteDir = process.env["PGLITE_DATA_DIR"] || path.resolve(process.cwd(), ".data", "mastertech-pg");
+  let pgliteDir = explicitPgliteDir || path.resolve(process.cwd(), ".data", "mastertech-pg");
   if (!pgliteDir.startsWith("memory://")) {
     try {
       fs.mkdirSync(pgliteDir, { recursive: true });
@@ -145,10 +182,32 @@ async function execBootstrapStatements(driver: DriverState): Promise<void> {
 
 export async function ensureDbReady(): Promise<void> {
   if (!readyPromise) {
-    readyPromise = (async () => {
-      driverState = await createDriver();
-      await execBootstrapStatements(driverState);
-    })().catch((err) => {
+    const initStartedAt = Date.now();
+    const isRemotePg = Boolean(process.env["DATABASE_URL"]?.trim());
+    const bootstrapTimeoutMs = isRemotePg ? 25_000 : 90_000;
+
+    readyPromise = withTimeout(
+      (async () => {
+        const driver = await createDriver();
+        try {
+          await execBootstrapStatements(driver);
+          driverState = driver;
+          console.log(
+            `[BR3 DB] Banco pronto (driver=${driver.kind}) em ${Date.now() - initStartedAt}ms`,
+          );
+        } catch (err) {
+          if (driver.kind === "pg") {
+            await driver.pool.end().catch(() => {});
+          } else if (typeof driver.instance.close === "function") {
+            await driver.instance.close().catch(() => {});
+          }
+          throw err;
+        }
+      })(),
+      bootstrapTimeoutMs,
+      "Tempo limite excedido ao conectar e inicializar o banco PostgreSQL.",
+    ).catch((err) => {
+      driverState = null;
       readyPromise = null;
       throw err;
     });

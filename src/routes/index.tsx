@@ -40,7 +40,7 @@ export const Route = createFileRoute("/")({
   ssr: false,
   beforeLoad: async () => {
     if (typeof window === "undefined") return;
-    const user = await getCurrentUser();
+    const user = await getCurrentUser({ timeoutMs: 3500 });
     if (user) {
       if (await desconectarSeSessaoExpirou()) {
         throw redirect({ to: "/auth", search: { motivo: "inatividade" } });

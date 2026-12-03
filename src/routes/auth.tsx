@@ -1,6 +1,6 @@
-import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
-import { Clock, Eye, EyeOff, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Clock, Eye, EyeOff, RefreshCw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 
@@ -25,32 +25,6 @@ const authSearchSchema = z.object({
 export const Route = createFileRoute("/auth")({
   ssr: false,
   validateSearch: authSearchSchema,
-  beforeLoad: async ({ search }) => {
-    if (typeof window === "undefined") {
-      return { precisaPrimeiroAdmin: false };
-    }
-
-    const sess = await getSessionInfo().catch(() => ({
-      user: null,
-      authenticated: false,
-      precisaPrimeiroAdmin: false,
-    }));
-
-    if (sess.user) {
-      if (await desconectarSeSessaoExpirou()) {
-        return { precisaPrimeiroAdmin: false };
-      }
-
-      if (obterUltimaInteracao() === null) {
-        registrarInteracao(true);
-      }
-
-      const destino = (search as { returnTo?: string })?.returnTo || "/painel";
-      throw redirect({ to: destino as never });
-    }
-
-    return { precisaPrimeiroAdmin: sess.precisaPrimeiroAdmin };
-  },
   head: () => ({
     meta: [
       { title: "Entrar — BR3 Tech" },
@@ -70,13 +44,9 @@ type Modo = "login" | "recuperar" | "bootstrap";
 function Acesso() {
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const routeCtx = Route.useRouteContext();
-  const [modo, setModo] = useState<Modo>(() =>
-    routeCtx?.precisaPrimeiroAdmin ? "bootstrap" : "login",
-  );
-  const [precisaPrimeiroAdmin, setPrecisaPrimeiroAdmin] = useState(
-    Boolean(routeCtx?.precisaPrimeiroAdmin),
-  );
+  const [modo, setModo] = useState<Modo>("login");
+  const [precisaPrimeiroAdmin, setPrecisaPrimeiroAdmin] = useState(false);
+  const [verificandoSessao, setVerificandoSessao] = useState(true);
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
@@ -85,40 +55,15 @@ function Acesso() {
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [expirouPorInatividade, setExpirouPorInatividade] = useState(
-    () => search.motivo === "inatividade",
+    () => search?.motivo === "inatividade",
   );
 
   const [erroServidor, setErroServidor] = useState<string | null>(null);
 
-  useEffect(() => {
-    const motivoConsumido = consumirMotivoInatividade();
-    if (motivoConsumido || search.motivo === "inatividade") {
-      setExpirouPorInatividade(true);
-    }
-  }, [search.motivo]);
-
-  useEffect(() => {
-    getSessionInfo()
-      .then((info) => {
-        setErroServidor(null);
-        setPrecisaPrimeiroAdmin(info.precisaPrimeiroAdmin);
-        if (info.precisaPrimeiroAdmin) {
-          setModo("bootstrap");
-        }
-      })
-      .catch((err) => {
-        setErroServidor(
-          err instanceof Error
-            ? err.message
-            : "Não foi possível conectar ao servidor de autenticação / banco de dados.",
-        );
-      });
-  }, []);
-
-  async function redirecionarPosLogin() {
+  const redirecionarPosLogin = useCallback(async () => {
     limparMotivoInatividade();
     registrarInteracao(true);
-    const destino = (search as { returnTo?: string })?.returnTo || "/painel";
+    const destino = (search as { returnTo?: string } | undefined)?.returnTo || "/painel";
     try {
       await navigate({ to: destino as never, replace: true });
     } catch {
@@ -129,7 +74,55 @@ function Acesso() {
         window.location.replace(destino);
       }
     }, 150);
-  }
+  }, [navigate, search]);
+
+  const verificarSessaoInicial = useCallback(async () => {
+    setVerificandoSessao(true);
+    try {
+      const info = await getSessionInfo({ timeoutMs: 12_000 });
+      setErroServidor(null);
+
+      if (info.user) {
+        const expirou = await desconectarSeSessaoExpirou();
+        if (expirou) {
+          setExpirouPorInatividade(true);
+          setPrecisaPrimeiroAdmin(false);
+          setModo("login");
+          return;
+        }
+
+        if (obterUltimaInteracao() === null) {
+          registrarInteracao(true);
+        }
+        await redirecionarPosLogin();
+        return;
+      }
+
+      setPrecisaPrimeiroAdmin(Boolean(info.precisaPrimeiroAdmin));
+      if (info.precisaPrimeiroAdmin) {
+        setModo("bootstrap");
+      }
+    } catch (err) {
+      setErroServidor(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível conectar ao servidor de autenticação / banco de dados.",
+      );
+    } finally {
+      setVerificandoSessao(false);
+    }
+  }, [redirecionarPosLogin]);
+
+  useEffect(() => {
+    const motivoConsumido = consumirMotivoInatividade();
+    if (motivoConsumido || search?.motivo === "inatividade") {
+      setExpirouPorInatividade(true);
+    }
+  }, [search?.motivo]);
+
+  useEffect(() => {
+    void verificarSessaoInicial();
+  }, [verificarSessaoInicial]);
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
@@ -242,12 +235,30 @@ function Acesso() {
             </div>
           )}
 
+          {verificandoSessao && !erroServidor && (
+            <div className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
+              <span>Conectando ao servidor...</span>
+            </div>
+          )}
+
           {erroServidor && (
             <div
               role="alert"
-              className="mt-4 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              className="mt-4 space-y-2 rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
             >
-              <strong>Erro na inicialização do servidor:</strong> {erroServidor}
+              <p>
+                <strong>Erro na inicialização do servidor:</strong> {erroServidor}
+              </p>
+              <button
+                type="button"
+                onClick={() => void verificarSessaoInicial()}
+                disabled={verificandoSessao}
+                className="inline-flex items-center gap-1.5 font-semibold text-destructive underline underline-offset-2 hover:opacity-80 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${verificandoSessao ? "animate-spin" : ""}`} />
+                {verificandoSessao ? "Reconectando..." : "Tentar reconectar"}
+              </button>
             </div>
           )}
 

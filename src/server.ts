@@ -91,6 +91,13 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const url = new URL(request.url);
+      if (url.pathname === "/_health" || url.pathname === "/healthz") {
+        return new Response("OK", {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        });
+      }
+
       if (url.pathname.startsWith("/api/")) {
         const { handleApiRequest } = await import("./server/api");
         return await handleApiRequest(request);

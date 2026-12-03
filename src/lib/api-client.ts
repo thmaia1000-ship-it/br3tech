@@ -52,9 +52,9 @@ export function notifyAuthChange(event: AuthChangeEvent): void {
 
 export async function apiFetch<T = unknown>(
   path: string,
-  init: RequestInit & { json?: unknown } = {},
+  init: RequestInit & { json?: unknown; timeoutMs?: number } = {},
 ): Promise<T> {
-  const { json, headers: rawHeaders, ...rest } = init;
+  const { json, headers: rawHeaders, timeoutMs, signal: externalSignal, ...rest } = init;
   const headers = new Headers(rawHeaders);
 
   let body = rest.body;
@@ -67,16 +67,40 @@ export async function apiFetch<T = unknown>(
     headers.set("content-type", "application/json");
   }
 
+  let controller: AbortController | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let signal = externalSignal;
+  if (timeoutMs && timeoutMs > 0) {
+    controller = new AbortController();
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort();
+      else externalSignal.addEventListener("abort", () => controller?.abort(), { once: true });
+    }
+    signal = controller.signal;
+    timeoutId = setTimeout(() => controller?.abort(), timeoutMs);
+  }
+
   const fetchInit: RequestInit = {
     ...rest,
     headers,
     credentials: "include",
+    ...(signal ? { signal } : {}),
   };
   if (body !== undefined) {
     fetchInit.body = body;
   }
 
-  const response = await fetch(path, fetchInit);
+  let response: Response;
+  try {
+    response = await fetch(path, fetchInit);
+  } catch (err) {
+    if (controller?.signal.aborted && !externalSignal?.aborted) {
+      throw new ApiError(504, "Tempo limite excedido ao conectar com o servidor.");
+    }
+    throw err;
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
 
   const text = await response.text();
   let parsed: unknown = null;
@@ -110,13 +134,20 @@ export async function apiFetch<T = unknown>(
   return parsed as T;
 }
 
-export async function getSessionInfo(): Promise<SessionInfo> {
-  return await apiFetch<SessionInfo>("/api/auth/session", { method: "GET" });
+export async function getSessionInfo(options?: { timeoutMs?: number }): Promise<SessionInfo> {
+  const res = await apiFetch<SessionInfo>("/api/auth/session", {
+    method: "GET",
+    timeoutMs: options?.timeoutMs ?? 8000,
+  });
+  if (!res || typeof res !== "object" || !("precisaPrimeiroAdmin" in res)) {
+    throw new ApiError(502, "Resposta inválida do servidor de autenticação.");
+  }
+  return res;
 }
 
-export async function getCurrentUser(): Promise<AuthUser | null> {
+export async function getCurrentUser(options?: { timeoutMs?: number }): Promise<AuthUser | null> {
   try {
-    const info = await getSessionInfo();
+    const info = await getSessionInfo(options);
     return info.user;
   } catch {
     return null;

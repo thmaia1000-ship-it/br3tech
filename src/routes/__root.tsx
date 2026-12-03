@@ -15,6 +15,23 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { subscribeAuth } from "@/lib/api-client";
 
+const PRELOAD_RELOAD_KEY = "br3_vite_preload_reloaded_at";
+
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", (event) => {
+    try {
+      const last = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) || "0");
+      if (!Number.isFinite(last) || Date.now() - last > 15_000) {
+        window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()));
+        event.preventDefault();
+        window.location.reload();
+      }
+    } catch {
+      // ignora erro de storage em navegação restrita
+    }
+  });
+}
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-transparent px-4">
@@ -38,7 +55,16 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: { error: any; reset: () => void }) {
-  if (isRedirect(error)) {
+  const router = useRouter();
+  const redirectError = isRedirect(error);
+
+  useEffect(() => {
+    if (!redirectError) {
+      reportLovableError(error, { boundary: "tanstack_root_error_component" });
+    }
+  }, [error, redirectError]);
+
+  if (redirectError) {
     if (typeof window !== "undefined") {
       const base = error?.options?.to || "/auth";
       const searchObj = error?.options?.search as Record<string, unknown> | undefined;
@@ -56,10 +82,6 @@ function ErrorComponent({ error, reset }: { error: any; reset: () => void }) {
   }
 
   console.error(error);
-  const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-transparent px-4">

@@ -371,4 +371,32 @@ describe("BR3 Tech Self-Hosted PostgreSQL API Integration", () => {
     expect(serialized).not.toContain("scrypt:");
     expect(backup.data.tabelas.orcamentos.length).toBe(1);
   });
+
+  it("9. fails fast on Render when DATABASE_URL is missing instead of stalling inside disk PGlite", async () => {
+    const prevRender = process.env["RENDER"];
+    const prevDbUrl = process.env["DATABASE_URL"];
+    const prevPglite = process.env["PGLITE_DATA_DIR"];
+    try {
+      await resetDbConnectionForTests();
+      process.env["RENDER"] = "true";
+      delete process.env["DATABASE_URL"];
+      delete process.env["PGLITE_DATA_DIR"];
+
+      const t0 = Date.now();
+      const health = await apiJson("/api/health");
+      const elapsed = Date.now() - t0;
+      expect(elapsed).toBeLessThan(2000);
+      expect(health.res.status).toBe(503);
+      expect(health.data.ok).toBe(false);
+      expect(String(health.data.error)).toContain("DATABASE_URL");
+    } finally {
+      if (prevRender === undefined) delete process.env["RENDER"];
+      else process.env["RENDER"] = prevRender;
+      if (prevDbUrl === undefined) delete process.env["DATABASE_URL"];
+      else process.env["DATABASE_URL"] = prevDbUrl;
+      if (prevPglite === undefined) delete process.env["PGLITE_DATA_DIR"];
+      else process.env["PGLITE_DATA_DIR"] = prevPglite;
+      await resetDbConnectionForTests();
+    }
+  });
 });

@@ -214,7 +214,12 @@ function parseFiltrosOrcamento(url: URL): FiltrosListagemOrcamentos {
 
 async function handleHealth(): Promise<Response> {
   try {
-    await ensureDbReady();
+    await Promise.race([
+      ensureDbReady(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Tempo limite ao verificar conexão com PostgreSQL.")), 10_000),
+      ),
+    ]);
     const driver = await getDriverInfo();
     const countRow = await dbOne<{ total: number }>("SELECT count(*)::int AS total FROM public.users");
     const total = Number(countRow?.total ?? 0);
