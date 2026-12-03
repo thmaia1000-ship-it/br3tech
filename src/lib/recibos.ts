@@ -1,17 +1,9 @@
-import { apiFetch, getCurrentUser } from "@/lib/api-client";
-
 /**
- * Tipos e utilitários para Gerenciamento, Centralização e Emissão de Recibos Avulsos — BR3 Tech
+ * Tipos e utilitários para Gerenciamento e Emissão de Recibos Avulsos — BR3 Tech
  */
 
 export type FormaPagamentoRecibo =
-  | "pix"
-  | "dinheiro"
-  | "cartao_credito"
-  | "cartao_debito"
-  | "transferencia";
-
-export type ModeloImpressaoRecibo = "duas_vias" | "pagina_unica" | "termica_80mm";
+  "pix" | "dinheiro" | "cartao_credito" | "cartao_debito" | "transferencia";
 
 export const FORMAS_PAGAMENTO_LABELS: Record<FormaPagamentoRecibo, string> = {
   pix: "PIX",
@@ -25,10 +17,9 @@ export interface ReciboAvulso {
   id: string;
   numero: string;
   clienteNome: string;
-  clienteDocumento?: string | undefined; // CPF ou CNPJ
-  clienteTelefone?: string | undefined;
-  clienteId?: string | undefined;
-  osId?: string | undefined;
+  clienteDocumento?: string; // CPF ou CNPJ
+  clienteTelefone?: string;
+  clienteId?: string;
   valor: number;
   valorExtenso: string;
   referente: string;
@@ -36,89 +27,13 @@ export interface ReciboAvulso {
   dataEmissao: string; // ISO
   cidade: string;
   emitenteNome: string;
-  emitenteCargo?: string | undefined;
-  observacoes?: string | undefined;
-  modeloImpressao: ModeloImpressaoRecibo;
+  emitenteCargo?: string;
+  observacoes?: string;
+  modeloImpressao: "padrao_a4" | "duas_vias" | "termica_80mm";
   criadoEm: string;
-  sincronizadoNuvem?: boolean | undefined;
 }
 
-export const RECIBOS_STORAGE_KEY = "br3_recibos_avulsos_v1";
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function ehTabelaRecibosAusente(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const e = err as { code?: string; message?: string; details?: string; hint?: string };
-  const texto =
-    `${e.code || ""} ${e.message || ""} ${e.details || ""} ${e.hint || ""}`.toLowerCase();
-  return (
-    e.code === "PGRST205" ||
-    e.code === "42P01" ||
-    texto.includes("could not find the table") ||
-    texto.includes("does not exist")
-  );
-}
-
-function normalizarModeloImpressao(valor?: string | null): ModeloImpressaoRecibo {
-  if (valor === "pagina_unica" || valor === "termica_80mm" || valor === "duas_vias") {
-    return valor;
-  }
-  if (valor === "padrao_a4") return "pagina_unica";
-  return "duas_vias";
-}
-
-function rowParaRecibo(row: {
-  id: string;
-  numero: string;
-  cliente_nome: string;
-  cliente_documento: string | null;
-  cliente_telefone: string | null;
-  cliente_id: string | null;
-  os_id: string | null;
-  valor: number;
-  valor_extenso: string;
-  referente: string;
-  forma_pagamento: string;
-  data_emissao: string;
-  cidade: string;
-  emitente_nome: string;
-  emitente_cargo: string | null;
-  observacoes: string | null;
-  modelo_impressao: string;
-  created_at: string;
-}): ReciboAvulso {
-  return {
-    id: row.id,
-    numero: row.numero,
-    clienteNome: row.cliente_nome,
-    clienteDocumento: row.cliente_documento || undefined,
-    clienteTelefone: row.cliente_telefone || undefined,
-    clienteId: row.cliente_id || undefined,
-    osId: row.os_id || undefined,
-    valor: Number(row.valor),
-    valorExtenso: row.valor_extenso,
-    referente: row.referente,
-    formaPagamento: (row.forma_pagamento as FormaPagamentoRecibo) || "pix",
-    dataEmissao: row.data_emissao,
-    cidade: row.cidade || "Manaus - AM",
-    emitenteNome: row.emitente_nome || "BR3 Tech",
-    emitenteCargo: row.emitente_cargo || undefined,
-    observacoes: row.observacoes || undefined,
-    modeloImpressao: normalizarModeloImpressao(row.modelo_impressao),
-    criadoEm: row.created_at || row.data_emissao,
-    sincronizadoNuvem: true,
-  };
-}
-
-function salvarCacheLocal(lista: ReciboAvulso[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(RECIBOS_STORAGE_KEY, JSON.stringify(lista));
-    window.dispatchEvent(new CustomEvent("br3_recibos_atualizados"));
-  } catch (err) {
-    console.warn("Aviso ao salvar cache local de recibos:", err);
-  }
-}
+const STORAGE_KEY = "br3_recibos_avulsos_v1";
 
 /**
  * Converte valor numérico em reais para texto por extenso em português do Brasil
@@ -246,6 +161,7 @@ export function converterParaExtenso(valor: number): string {
     resultado = "Zero reais";
   }
 
+  // Capitaliza a primeira letra
   return resultado.charAt(0).toUpperCase() + resultado.slice(1);
 }
 
@@ -256,6 +172,7 @@ export function gerarProximoNumeroRecibo(): string {
   const recibos = listarRecibos();
   const ano = new Date().getFullYear();
 
+  // Filtra recibos do ano atual
   const prefixo = `REC-${ano}-`;
   let maiorNumero = 0;
 
@@ -273,12 +190,12 @@ export function gerarProximoNumeroRecibo(): string {
 }
 
 /**
- * Lista todos os recibos emitidos ordenados pelo mais recente (cache local imediato)
+ * Lista todos os recibos emitidos ordenados pelo mais recente
  */
 export function listarRecibos(): ReciboAvulso[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = localStorage.getItem(RECIBOS_STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -288,168 +205,38 @@ export function listarRecibos(): ReciboAvulso[] {
   }
 }
 
-async function persistirReciboNoSupabase(recibo: ReciboAvulso): Promise<void> {
-  try {
-    const user = await getCurrentUser();
-    if (!user) return;
-
-    const { recibo: inserido } = await apiFetch<{ recibo: Parameters<typeof rowParaRecibo>[0] }>(
-      "/api/recibos",
-      {
-        method: "POST",
-        json: {
-          legacy_local_id: UUID_RE.test(recibo.id) ? recibo.id : recibo.id,
-          numero: recibo.numero,
-          cliente_id: recibo.clienteId && UUID_RE.test(recibo.clienteId) ? recibo.clienteId : null,
-          os_id: recibo.osId && UUID_RE.test(recibo.osId) ? recibo.osId : null,
-          cliente_nome: recibo.clienteNome,
-          cliente_documento: recibo.clienteDocumento || null,
-          cliente_telefone: recibo.clienteTelefone || null,
-          valor: recibo.valor,
-          valor_extenso: recibo.valorExtenso,
-          referente: recibo.referente,
-          forma_pagamento: recibo.formaPagamento,
-          data_emissao: recibo.dataEmissao,
-          cidade: recibo.cidade || "Manaus - AM",
-          emitente_nome: recibo.emitenteNome || "BR3 Tech",
-          emitente_cargo: recibo.emitenteCargo || null,
-          observacoes: recibo.observacoes || null,
-          modelo_impressao: recibo.modeloImpressao || "duas_vias",
-        },
-      },
-    );
-
-    if (inserido) {
-      const sincronizado = rowParaRecibo(inserido);
-      const atuais = listarRecibos();
-      const atualizados = atuais.map((item) =>
-        item.id === recibo.id || item.numero === recibo.numero ? sincronizado : item,
-      );
-      salvarCacheLocal(atualizados);
-    }
-  } catch (err) {
-    console.warn("Aviso ao sincronizar recibo avulso:", err);
-  }
-}
-
 /**
- * Salva um novo recibo avulso (imediato em cache local + persistência assíncrona no Supabase)
+ * Salva um novo recibo avulso
  */
 export function salvarRecibo(dados: Omit<ReciboAvulso, "id" | "criadoEm">): ReciboAvulso {
   const recibos = listarRecibos();
-  const idLocal =
-    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-      ? crypto.randomUUID()
-      : `rec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-
   const novo: ReciboAvulso = {
     ...dados,
-    id: idLocal,
+    id: `rec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     criadoEm: new Date().toISOString(),
-    sincronizadoNuvem: false,
   };
 
   const listaAtualizada = [novo, ...recibos];
-  salvarCacheLocal(listaAtualizada);
-  void persistirReciboNoSupabase(novo);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(listaAtualizada));
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("br3_recibos_atualizados"));
+  }
 
   return novo;
 }
 
 /**
- * Exclui um recibo pelo ID (local + Supabase quando disponível)
+ * Exclui um recibo pelo ID
  */
 export function excluirRecibo(id: string): void {
   const recibos = listarRecibos();
-  const alvo = recibos.find((r) => r.id === id);
   const filtrados = recibos.filter((r) => r.id !== id);
-  salvarCacheLocal(filtrados);
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(filtrados));
 
-  void (async () => {
-    try {
-      const user = await getCurrentUser();
-      if (!user) return;
-
-      if (UUID_RE.test(id)) {
-        await apiFetch(`/api/recibos/${encodeURIComponent(id)}`, { method: "DELETE" });
-      }
-    } catch {
-      // Ignora em caso de fallback offline
-    }
-  })();
-}
-
-/**
- * Sincroniza e centraliza automaticamente recibos do LocalStorage com public.recibos_avulsos no Supabase.
- * Mantém fallback silencioso caso a tabela ainda não exista no projeto conectado.
- */
-export async function carregarESincronizarRecibosSupabase(): Promise<{
-  origem: "supabase" | "local";
-  recibos: ReciboAvulso[];
-  migrados: number;
-}> {
-  const locais = listarRecibos();
-
-  try {
-    const user = await getCurrentUser();
-    if (!user) {
-      return { origem: "local", recibos: locais, migrados: 0 };
-    }
-
-    const res = await apiFetch<{ recibos: Array<Parameters<typeof rowParaRecibo>[0]> }>(
-      "/api/recibos/sincronizar",
-      {
-        method: "POST",
-        json: {
-          locais: locais.map((item) => ({
-            ...item,
-            modeloImpressao: normalizarModeloImpressao(item.modeloImpressao),
-            valorExtenso: item.valorExtenso || converterParaExtenso(Number(item.valor) || 0),
-          })),
-        },
-      },
-    );
-
-    const mapeados = (res.recibos ?? []).map(rowParaRecibo);
-    salvarCacheLocal(mapeados);
-
-    return {
-      origem: "supabase",
-      recibos: mapeados,
-      migrados: locais.filter((l) => !l.sincronizadoNuvem).length,
-    };
-  } catch (err) {
-    console.warn("Erro na sincronização de recibos:", err);
-    return { origem: "local", recibos: locais, migrados: 0 };
-  }
-}
-
-/**
- * Exporta um JSON seguro com os recibos e assinaturas digitais armazenados localmente para backup.
- */
-export function gerarBackupLocalRecibosJson(): string {
-  const recibos = listarRecibos();
-  let assinaturas: Record<string, unknown> = {};
   if (typeof window !== "undefined") {
-    try {
-      const rawAss = localStorage.getItem("br3_assinaturas_digitais_usuarios_v1");
-      if (rawAss) assinaturas = JSON.parse(rawAss);
-    } catch {
-      assinaturas = {};
-    }
+    window.dispatchEvent(new CustomEvent("br3_recibos_atualizados"));
   }
-  return JSON.stringify(
-    {
-      versao: 2,
-      exportado_em: new Date().toISOString(),
-      origem_storage: RECIBOS_STORAGE_KEY,
-      total: recibos.length,
-      recibos,
-      assinaturas,
-    },
-    null,
-    2,
-  );
 }
 
 /**

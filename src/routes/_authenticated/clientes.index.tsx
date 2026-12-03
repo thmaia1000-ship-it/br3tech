@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import { STATUS_LABEL, dataCurta, type OsStatus } from "@/lib/br3";
 
 export const Route = createFileRoute("/_authenticated/clientes/")({
@@ -82,8 +82,14 @@ function Clientes() {
   const { data, isLoading } = useQuery<ClienteItem[]>({
     queryKey: ["clientes-com-os"],
     queryFn: async () => {
-      const res = await apiFetch<{ clientes: ClienteItem[] }>("/api/clientes");
-      return res.clientes || [];
+      const { data, error } = await supabase
+        .from("clientes")
+        .select(
+          "id, nome, telefone, email, documento, endereco, observacoes, ordens_servico(id, numero, status, aparelho, marca, modelo, created_at)",
+        )
+        .order("nome");
+      if (error) throw error;
+      return (data || []) as ClienteItem[];
     },
   });
 
@@ -96,24 +102,19 @@ function Clientes() {
     if (!tel.success) return setErro(tel.error.issues[0]!.message);
 
     setSalvando(true);
-    try {
-      await apiFetch("/api/clientes", {
-        method: "POST",
-        json: {
-          nome: nome.data,
-          telefone: tel.data,
-          email: novo.email.trim().slice(0, 255) || null,
-          documento: novo.documento.trim().slice(0, 30) || null,
-          endereco: novo.endereco.trim().slice(0, 300) || null,
-          observacoes: novo.observacoes.trim().slice(0, 500) || null,
-        },
-      });
-    } catch (err) {
-      setSalvando(false);
-      setErro(err instanceof Error ? err.message : "Não foi possível salvar o cliente.");
+    const { error } = await supabase.from("clientes").insert({
+      nome: nome.data,
+      telefone: tel.data,
+      email: novo.email.trim().slice(0, 255) || null,
+      documento: novo.documento.trim().slice(0, 30) || null,
+      endereco: novo.endereco.trim().slice(0, 300) || null,
+      observacoes: novo.observacoes.trim().slice(0, 500) || null,
+    });
+    setSalvando(false);
+    if (error) {
+      setErro("Não foi possível salvar o cliente.");
       return;
     }
-    setSalvando(false);
     setNovo({
       nome: "",
       telefone: "",
@@ -163,17 +164,19 @@ function Clientes() {
 
     setSalvandoEdicao(true);
     try {
-      await apiFetch(`/api/clientes/${encodeURIComponent(clienteEditando.id)}`, {
-        method: "PATCH",
-        json: {
+      const { error } = await supabase
+        .from("clientes")
+        .update({
           nome: nome.data,
           telefone: tel.data,
           email: clienteEditando.email.trim().slice(0, 255) || null,
           documento: clienteEditando.documento.trim().slice(0, 30) || null,
           endereco: clienteEditando.endereco.trim().slice(0, 300) || null,
           observacoes: clienteEditando.observacoes.trim().slice(0, 500) || null,
-        },
-      });
+        })
+        .eq("id", clienteEditando.id);
+
+      if (error) throw error;
 
       await queryClient.invalidateQueries({ queryKey: ["clientes-com-os"] });
       toast.success("Dados do cliente atualizados com sucesso!");

@@ -1,9 +1,12 @@
 // BR3 Tech Progressive Web App Service Worker
-// Sem cache de HTML, APIs ou bundles JS/CSS para garantir atualizações imediatas após deploy
-const CACHE_NAME = "br3-tech-v9";
+// Fully compliant with PWABuilder & Google Lighthouse standards
+const CACHE_NAME = "br3-tech-v5";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
+  "/",
+  "/auth",
+  "/painel",
   "/offline.html",
   "/manifest.webmanifest",
   "/manifest.json",
@@ -17,14 +20,21 @@ const PRECACHE_ASSETS = [
   "/pwa-384x384.png",
   "/pwa-512x512.png",
   "/pwa-maskable-512x512.png",
+  "/windows/Square44x44Logo.png",
+  "/windows/Square50x50Logo.png",
+  "/windows/Square150x150Logo.png",
+  "/windows/Wide310x150Logo.png",
+  "/windows/Square310x310Logo.png",
+  "/screenshots/screenshot-desktop-wide.png",
+  "/screenshots/screenshot-mobile-narrow.png",
 ];
 
 self.addEventListener("install", (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches
       .open(CACHE_NAME)
       .then((cache) => cache.addAll(PRECACHE_ASSETS))
+      .then(() => self.skipWaiting())
       .catch((err) => {
         console.warn("[SW] Precache parcial:", err);
       }),
@@ -52,55 +62,67 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
 
   const url = new URL(event.request.url);
+
+  // Ignore cross-origin, chrome-extensions and non-http(s) schemes
   if (!url.protocol.startsWith("http")) return;
 
-  // Nunca interceptar chamadas de API, Server Functions ou bundles Vite/assets JS/CSS
-  if (
-    url.pathname.startsWith("/api/") ||
-    url.pathname.startsWith("/_serverFn") ||
-    url.pathname.startsWith("/assets/")
-  ) {
-    return;
-  }
-
-  // Navegação HTML: sempre rede; só usa offline.html se estiver sem internet
+  // Navigation requests (HTML pages)
   if (event.request.mode === "navigate") {
     event.respondWith(
-      fetch(event.request).catch(async () => {
-        const offline = await caches.match(OFFLINE_URL);
-        return offline || Response.error();
-      }),
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseClone);
+            });
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(event.request);
+          if (cached) return cached;
+          const rootCached = await caches.match("/");
+          if (rootCached) return rootCached;
+          return caches.match(OFFLINE_URL);
+        }),
     );
     return;
   }
 
-  // Ícones, imagens e manifestos estáticos em cache
-  if (
-    url.pathname.endsWith(".png") ||
-    url.pathname.endsWith(".jpg") ||
-    url.pathname.endsWith(".svg") ||
-    url.pathname.endsWith(".woff2") ||
-    url.pathname.endsWith(".webmanifest")
-  ) {
-    event.respondWith(
-      caches.match(event.request).then((cachedResponse) => {
-        if (cachedResponse) return cachedResponse;
-        return fetch(event.request)
-          .then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              const responseClone = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => {
-                cache.put(event.request, responseClone);
-              });
-            }
-            return networkResponse;
-          })
-          .catch(() => Response.error());
-      }),
-    );
-  }
+  // Static Assets (Cache-First or Network with Cache Fallback)
+  event.respondWith(
+    caches.match(event.request).then((cachedResponse) => {
+      if (cachedResponse) {
+        return cachedResponse;
+      }
+      return fetch(event.request)
+        .then((networkResponse) => {
+          if (
+            networkResponse &&
+            networkResponse.status === 200 &&
+            (url.pathname.startsWith("/assets/") ||
+              url.pathname.endsWith(".png") ||
+              url.pathname.endsWith(".jpg") ||
+              url.pathname.endsWith(".svg") ||
+              url.pathname.endsWith(".woff2"))
+          ) {
+            const responseClone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseClone);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => {
+          // If image fails, return fallback if appropriate
+          return null;
+        });
+    }),
+  );
 });
 
+// Listener for update skipWaiting
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") {
     self.skipWaiting();

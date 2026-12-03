@@ -13,24 +13,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
-import { subscribeAuth } from "@/lib/api-client";
-
-const PRELOAD_RELOAD_KEY = "br3_vite_preload_reloaded_at";
-
-if (typeof window !== "undefined") {
-  window.addEventListener("vite:preloadError", (event) => {
-    try {
-      const last = Number(window.sessionStorage.getItem(PRELOAD_RELOAD_KEY) || "0");
-      if (!Number.isFinite(last) || Date.now() - last > 15_000) {
-        window.sessionStorage.setItem(PRELOAD_RELOAD_KEY, String(Date.now()));
-        event.preventDefault();
-        window.location.reload();
-      }
-    } catch {
-      // ignora erro de storage em navegação restrita
-    }
-  });
-}
+import { supabase } from "@/integrations/supabase/client";
 
 function NotFoundComponent() {
   return (
@@ -55,16 +38,7 @@ function NotFoundComponent() {
 }
 
 function ErrorComponent({ error, reset }: { error: any; reset: () => void }) {
-  const router = useRouter();
-  const redirectError = isRedirect(error);
-
-  useEffect(() => {
-    if (!redirectError) {
-      reportLovableError(error, { boundary: "tanstack_root_error_component" });
-    }
-  }, [error, redirectError]);
-
-  if (redirectError) {
+  if (isRedirect(error)) {
     if (typeof window !== "undefined") {
       const base = error?.options?.to || "/auth";
       const searchObj = error?.options?.search as Record<string, unknown> | undefined;
@@ -82,6 +56,10 @@ function ErrorComponent({ error, reset }: { error: any; reset: () => void }) {
   }
 
   console.error(error);
+  const router = useRouter();
+  useEffect(() => {
+    reportLovableError(error, { boundary: "tanstack_root_error_component" });
+  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-transparent px-4">
@@ -195,33 +173,16 @@ function RootComponent() {
 
   useEffect(() => {
     setMounted(true);
-    let onControllerChange: (() => void) | undefined;
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
-      const hadController = Boolean(navigator.serviceWorker.controller);
-      let swReloaded = false;
-      onControllerChange = () => {
-        if (!hadController || swReloaded) return;
-        swReloaded = true;
-        window.location.reload();
-      };
-      navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-      navigator.serviceWorker
-        .register("/sw.js")
-        .then((reg) => reg.update().catch(() => {}))
-        .catch(() => {});
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
 
-    const unsubscribe = subscribeAuth((event) => {
+    const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       router.invalidate();
       if (event !== "SIGNED_OUT") queryClient.invalidateQueries();
     });
-    return () => {
-      unsubscribe();
-      if (onControllerChange && typeof window !== "undefined" && "serviceWorker" in navigator) {
-        navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
-      }
-    };
+    return () => data.subscription.unsubscribe();
   }, [router, queryClient]);
 
   return (

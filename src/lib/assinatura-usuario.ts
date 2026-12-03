@@ -1,4 +1,4 @@
-import { apiFetch, getCurrentUser, getSessionInfo, notifyAuthChange } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 
 export interface AssinaturaUsuarioRegistro {
   userId: string;
@@ -8,16 +8,16 @@ export interface AssinaturaUsuarioRegistro {
   tipo?: "desenho" | "upload";
 }
 
-export const ASSINATURAS_STORAGE_KEY = "br3_assinaturas_digitais_usuarios_v1";
-export const MINHA_ASSINATURA_KEY = "br3_minha_assinatura_digital_v1";
+const STORAGE_KEY = "br3_assinaturas_digitais_usuarios_v1";
+const MINHA_ASSINATURA_KEY = "br3_minha_assinatura_digital_v1";
 
 /**
- * Retorna o mapa completo de todas as assinaturas de usuários registradas no cache local
+ * Retorna o mapa completo de todas as assinaturas de usuários registradas
  */
 export function listarTodasAssinaturas(): Record<string, AssinaturaUsuarioRegistro> {
   if (typeof window === "undefined") return {};
   try {
-    const raw = localStorage.getItem(ASSINATURAS_STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     return JSON.parse(raw);
   } catch (err) {
@@ -49,9 +49,8 @@ export function obterMinhaAssinatura(): string | null {
 
     const mapa = listarTodasAssinaturas();
     const chaves = Object.keys(mapa);
-    const primeiraChave = chaves[0];
-    if (primeiraChave) {
-      return mapa[primeiraChave]?.dataUrl ?? null;
+    if (chaves.length > 0) {
+      return mapa[chaves[0]].dataUrl;
     }
     return null;
   } catch {
@@ -71,7 +70,7 @@ export function obterAssinaturaTecnicoOuLoja(tecnicoId?: string | null): string 
 }
 
 /**
- * Salva a assinatura digital de um usuário (cache local + tabela profiles + user_metadata)
+ * Salva a assinatura digital de um usuário
  */
 export async function salvarAssinaturaUsuario(
   userId: string,
@@ -81,46 +80,34 @@ export async function salvarAssinaturaUsuario(
 ): Promise<void> {
   if (!userId || !dataUrl || typeof window === "undefined") return;
 
-  const agora = new Date().toISOString();
   const mapa = listarTodasAssinaturas();
   mapa[userId] = {
     userId,
     nome,
     dataUrl,
-    atualizadoEm: agora,
+    atualizadoEm: new Date().toISOString(),
     tipo,
   };
 
-  localStorage.setItem(ASSINATURAS_STORAGE_KEY, JSON.stringify(mapa));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(mapa));
+  localStorage.setItem(MINHA_ASSINATURA_KEY, dataUrl);
 
-  // Persiste centralmente no servidor (disponível para todos os dispositivos)
+  // Tenta sincronizar com o user_metadata do Supabase Auth se for o usuário ativo
   try {
-    const user = await getCurrentUser();
-    if (user) {
-      if (user.id === userId) {
-        localStorage.setItem(MINHA_ASSINATURA_KEY, dataUrl);
-        await apiFetch("/api/auth/me/assinatura", {
-          method: "PATCH",
-          json: {
-            assinatura_digital: dataUrl,
-            assinatura_tipo: tipo,
-          },
-        });
-        notifyAuthChange("USER_UPDATED");
-      } else if (user.role === "admin") {
-        await apiFetch(`/api/usuarios/${encodeURIComponent(userId)}`, {
-          method: "PATCH",
-          json: {
-            assinatura_digital: dataUrl,
-            assinatura_tipo: tipo,
-          },
-        });
-      }
+    const { data } = await supabase.auth.getUser();
+    if (data.user && data.user.id === userId) {
+      await supabase.auth.updateUser({
+        data: {
+          assinatura_digital: dataUrl,
+          assinatura_atualizada_em: new Date().toISOString(),
+        },
+      });
     }
   } catch (err) {
-    console.warn("Aviso ao sincronizar assinatura digital com o servidor:", err);
+    console.warn("Aviso: Não foi possível sincronizar com o user_metadata do auth:", err);
   }
 
+  // Notifica toda a aplicação para atualização reativa instantânea
   window.dispatchEvent(
     new CustomEvent("br3_assinatura_usuario_atualizada", {
       detail: { userId, dataUrl },
@@ -136,33 +123,21 @@ export async function removerAssinaturaUsuario(userId: string): Promise<void> {
 
   const mapa = listarTodasAssinaturas();
   delete mapa[userId];
-  localStorage.setItem(ASSINATURAS_STORAGE_KEY, JSON.stringify(mapa));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(mapa));
 
   try {
-    const user = await getCurrentUser();
-    if (user) {
-      if (user.id === userId) {
-        localStorage.removeItem(MINHA_ASSINATURA_KEY);
-        await apiFetch("/api/auth/me/assinatura", {
-          method: "PATCH",
-          json: {
-            assinatura_digital: null,
-            assinatura_tipo: null,
-          },
-        });
-        notifyAuthChange("USER_UPDATED");
-      } else if (user.role === "admin") {
-        await apiFetch(`/api/usuarios/${encodeURIComponent(userId)}`, {
-          method: "PATCH",
-          json: {
-            assinatura_digital: null,
-            assinatura_tipo: null,
-          },
-        });
-      }
+    const { data } = await supabase.auth.getUser();
+    if (data.user && data.user.id === userId) {
+      localStorage.removeItem(MINHA_ASSINATURA_KEY);
+      await supabase.auth.updateUser({
+        data: {
+          assinatura_digital: null,
+          assinatura_atualizada_em: null,
+        },
+      });
     }
   } catch {
-    // Fallback offline silencioso
+    // Ignora erro
   }
 
   window.dispatchEvent(
@@ -170,103 +145,4 @@ export async function removerAssinaturaUsuario(userId: string): Promise<void> {
       detail: { userId, dataUrl: null },
     }),
   );
-}
-
-/**
- * Centraliza bidirecionalmente assinaturas entre LocalStorage, user_metadata e public.profiles.
- * Silenciosa quando a coluna ainda não existe no projeto conectado.
- */
-export async function sincronizarAssinaturasComSupabase(): Promise<void> {
-  if (typeof window === "undefined") return;
-  try {
-    const sessao = await getSessionInfo();
-    const user = sessao?.user;
-    if (!user) return;
-
-    const mapa = listarTodasAssinaturas();
-    let alterouLocal = false;
-
-    const aplicarPerfilNoMapa = (perfil: {
-      id: string;
-      nome: string;
-      assinatura_digital: string | null;
-      assinatura_atualizada_em: string | null;
-      assinatura_tipo: string | null;
-    }) => {
-      if (!perfil.assinatura_digital) return false;
-      const localAtual = mapa[perfil.id];
-      const remotoMaisNovo =
-        !localAtual ||
-        (perfil.assinatura_atualizada_em &&
-          localAtual.atualizadoEm &&
-          perfil.assinatura_atualizada_em > localAtual.atualizadoEm);
-
-      if (remotoMaisNovo) {
-        mapa[perfil.id] = {
-          userId: perfil.id,
-          nome: perfil.nome || "Colaborador",
-          dataUrl: perfil.assinatura_digital,
-          atualizadoEm: perfil.assinatura_atualizada_em || new Date().toISOString(),
-          tipo: perfil.assinatura_tipo === "upload" ? "upload" : "desenho",
-        };
-        alterouLocal = true;
-      }
-      return true;
-    };
-
-    if (user.role === "admin") {
-      try {
-        const res = await apiFetch<{
-          usuarios: Array<{
-            id: string;
-            nome: string;
-            assinatura_digital: string | null;
-            assinatura_atualizada_em: string | null;
-            assinatura_tipo: string | null;
-          }>;
-        }>("/api/usuarios");
-
-        for (const perfil of res.usuarios ?? []) {
-          const temRemota = aplicarPerfilNoMapa(perfil);
-          if (!temRemota && mapa[perfil.id]?.dataUrl) {
-            await apiFetch(`/api/usuarios/${encodeURIComponent(perfil.id)}`, {
-              method: "PATCH",
-              json: {
-                assinatura_digital: mapa[perfil.id]!.dataUrl,
-                assinatura_tipo: mapa[perfil.id]!.tipo || "desenho",
-              },
-            }).catch(() => {});
-          }
-        }
-      } catch {
-        // Fallback para sincronização apenas do próprio usuário
-      }
-    }
-
-    const temPropriaRemota = aplicarPerfilNoMapa(user);
-    if (!temPropriaRemota && mapa[user.id]?.dataUrl) {
-      await apiFetch("/api/auth/me/assinatura", {
-        method: "PATCH",
-        json: {
-          assinatura_digital: mapa[user.id]!.dataUrl,
-          assinatura_tipo: mapa[user.id]!.tipo || "desenho",
-        },
-      }).catch(() => {});
-    }
-
-    if (mapa[user.id]?.dataUrl) {
-      localStorage.setItem(MINHA_ASSINATURA_KEY, mapa[user.id]!.dataUrl);
-    }
-
-    if (alterouLocal) {
-      localStorage.setItem(ASSINATURAS_STORAGE_KEY, JSON.stringify(mapa));
-      window.dispatchEvent(
-        new CustomEvent("br3_assinatura_usuario_atualizada", {
-          detail: { userId: user.id, dataUrl: mapa[user.id]?.dataUrl ?? null },
-        }),
-      );
-    }
-  } catch {
-    // Fallback silencioso
-  }
 }

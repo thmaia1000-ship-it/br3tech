@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConferenciaEntrada } from "@/components/ConferenciaEntrada";
 import { UploadMidiaConferencia } from "@/components/UploadMidiaConferencia";
 import { TermoGarantiaModal } from "@/components/TermoGarantiaModal";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import {
   MARCAS_POPULARES_POR_TIPO,
   getModelosIndividuais,
@@ -87,20 +87,21 @@ function NovaOS() {
   const { data: clientes } = useQuery({
     queryKey: ["clientes"],
     queryFn: async () => {
-      const res = await apiFetch<{ clientes: Array<{ id: string; nome: string; telefone: string }> }>(
-        "/api/clientes",
-      );
-      return res.clientes || [];
+      const { data, error } = await supabase
+        .from("clientes")
+        .select("id, nome, telefone")
+        .order("nome");
+      if (error) throw error;
+      return data;
     },
   });
 
   const { data: tecnicos } = useQuery({
     queryKey: ["equipe"],
     queryFn: async () => {
-      const res = await apiFetch<{ usuarios: Array<{ id: string; nome: string; ativo: boolean }> }>(
-        "/api/usuarios/equipe",
-      );
-      return (res.usuarios || []).filter((u) => u.ativo !== false);
+      const { data, error } = await supabase.from("profiles").select("id, nome").order("nome");
+      if (error) throw error;
+      return data;
     },
   });
 
@@ -116,19 +117,25 @@ function NovaOS() {
     e.preventDefault();
     setErro(null);
 
-    const cliente = clienteId;
+    let cliente = clienteId;
     try {
-      let novoClientePayload: { nome: string; telefone: string; email: string | null } | null = null;
       if (!cliente) {
         const nome = texto(100).min(2, "Informe o nome do cliente").safeParse(novoCliente.nome);
         const tel = texto(20).min(8, "Informe um telefone válido").safeParse(novoCliente.telefone);
         if (!nome.success) return setErro(nome.error.issues[0]!.message);
         if (!tel.success) return setErro(tel.error.issues[0]!.message);
-        novoClientePayload = {
-          nome: nome.data,
-          telefone: tel.data,
-          email: novoCliente.email.trim() || null,
-        };
+        setSalvando(true);
+        const { data, error } = await supabase
+          .from("clientes")
+          .insert({
+            nome: nome.data,
+            telefone: tel.data,
+            email: novoCliente.email.trim() || null,
+          })
+          .select("id")
+          .single();
+        if (error) throw error;
+        cliente = data.id;
       }
 
       const defeito = texto(1000)
@@ -140,11 +147,11 @@ function NovaOS() {
       }
 
       setSalvando(true);
-      const { ordem: os } = await apiFetch<{ ordem: any }>("/api/ordens", {
-        method: "POST",
-        json: {
-          cliente_id: cliente || null,
-          novoCliente: novoClientePayload,
+      const { data: user } = await supabase.auth.getUser();
+      const { data: os, error } = await supabase
+        .from("ordens_servico")
+        .insert({
+          cliente_id: cliente,
           aparelho: form.aparelho.trim().slice(0, 60),
           marca: form.marca.trim().slice(0, 60) || null,
           modelo: form.modelo.trim().slice(0, 60) || null,
@@ -158,8 +165,18 @@ function NovaOS() {
           prazo: form.prazo || null,
           tecnico_id: form.tecnico_id || null,
           garantia_dias: Number(form.garantia_dias) || 90,
-          observacao_inicial: "Ordem de serviço criada",
-        },
+          created_by: user.user?.id ?? null,
+        })
+        .select("*, clientes(nome, telefone, documento, endereco), profiles(nome)")
+        .single();
+      if (error) throw error;
+
+      await supabase.from("os_historico").insert({
+        os_id: os.id,
+        status: os.status,
+        observacao: "Ordem de serviço criada",
+        usuario_id: user.user?.id ?? null,
+        usuario_nome: user.user?.email ?? null,
       });
 
       // Invalida especificamente as queries necessárias em vez de travar toda a aplicação

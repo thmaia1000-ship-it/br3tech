@@ -34,7 +34,7 @@ import { ModalEncerramentoOS } from "@/components/ModalEncerramentoOS";
 import { ReciboImpressoModal } from "@/components/ReciboImpressoModal";
 import { ModalReaberturaOS } from "@/components/ModalReaberturaOS";
 import { ModalGoogleAIStudio } from "@/components/ModalGoogleAIStudio";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import {
   deserializarEstadoEConferencia,
   serializarEstadoEConferencia,
@@ -100,21 +100,27 @@ function DetalheOS() {
   const [modalReaberturaAberto, setModalReaberturaAberto] = useState(false);
   const [modalGoogleAIAberto, setModalGoogleAIAberto] = useState(false);
   const [modoDocumento, setModoDocumento] = useState<ModoDocumentoOS>("entrada");
-  const [abaModalEncerramento, setAbaModalEncerramento] = useState<"checklist" | "faturamento">(
-    "checklist",
-  );
+  const [abaModalEncerramento, setAbaModalEncerramento] = useState<"checklist" | "faturamento">("checklist");
   const [reciboVisualizar, setReciboVisualizar] = useState<ReciboAvulso | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["os", id],
     queryFn: async () => {
-      const res = await apiFetch<{ ordem: any; historico: any[] }>(
-        `/api/ordens/${encodeURIComponent(id)}`,
-      );
-      return {
-        os: res.ordem,
-        historico: [...(res.historico ?? [])].reverse(),
-      };
+      const [os, hist] = await Promise.all([
+        supabase
+          .from("ordens_servico")
+          .select("*, clientes(id, nome, telefone, email), profiles(nome)")
+          .eq("id", id)
+          .maybeSingle(),
+        supabase
+          .from("os_historico")
+          .select("*")
+          .eq("os_id", id)
+          .order("created_at", { ascending: false }),
+      ]);
+      if (os.error) throw os.error;
+      if (hist.error) throw hist.error;
+      return { os: os.data, historico: hist.data };
     },
   });
 
@@ -124,16 +130,28 @@ function DetalheOS() {
     if (!os) return;
     setSalvando(true);
     try {
-      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
-        method: "PATCH",
-        json: {
+      const { data: user } = await supabase.auth.getUser();
+      const { error } = await supabase
+        .from("ordens_servico")
+        .update({
           status: novo,
           entregue_em: novo === "entregue" ? new Date().toISOString() : os.entregue_em,
-          historico: {
-            status: novo,
-            observacao: observacao.trim().slice(0, 500) || null,
-          },
-        },
+        })
+        .eq("id", os.id);
+      if (error) throw error;
+
+      const { data: perfil } = await supabase
+        .from("profiles")
+        .select("nome")
+        .eq("id", user.user?.id ?? "")
+        .maybeSingle();
+
+      await supabase.from("os_historico").insert({
+        os_id: os.id,
+        status: novo,
+        observacao: observacao.trim().slice(0, 500) || null,
+        usuario_id: user.user?.id ?? null,
+        usuario_nome: perfil?.nome ?? user.user?.email ?? null,
       });
 
       setObservacao("");
@@ -188,6 +206,7 @@ function DetalheOS() {
 
   async function salvarEncerramento(novoEncerramento: EncerramentoOS) {
     if (!os) return;
+    const { data: user } = await supabase.auth.getUser();
     const novoEstadoFisico = serializarEstadoEConferencia(
       conferencia,
       observacoesFisicas,
@@ -196,10 +215,12 @@ function DetalheOS() {
       novoEncerramento,
     );
 
-    await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
-      method: "PATCH",
-      json: { estado_fisico: novoEstadoFisico },
-    });
+    const { error } = await supabase
+      .from("ordens_servico")
+      .update({ estado_fisico: novoEstadoFisico })
+      .eq("id", os.id);
+
+    if (error) throw error;
     queryClient.invalidateQueries({ queryKey: ["os", id] });
   }
 
@@ -207,21 +228,33 @@ function DetalheOS() {
     if (!os) return;
     setSalvando(true);
     try {
+      const { data: user } = await supabase.auth.getUser();
+      const { data: perfil } = await supabase
+        .from("profiles")
+        .select("nome")
+        .eq("id", user.user?.id ?? "")
+        .maybeSingle();
+
+      const { error } = await supabase
+        .from("ordens_servico")
+        .update({
+          status: "entregue",
+          entregue_em: new Date().toISOString(),
+        })
+        .eq("id", os.id);
+      if (error) throw error;
+
       let msgObs = "Ordem de serviço concluída e entregue ao cliente.";
       if (dadosPagamento) {
         msgObs = `OS concluída com faturamento de ${moeda(dadosPagamento.valorPago)} (${TIPOS_PAGAMENTO_OS_LABELS[dadosPagamento.tipo]}) via ${FORMAS_PAGAMENTO_LABELS[dadosPagamento.forma]}.${dadosPagamento.reciboNumero ? ` Recibo nº ${dadosPagamento.reciboNumero}.` : ""}`;
       }
 
-      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
-        method: "PATCH",
-        json: {
-          status: "entregue",
-          entregue_em: new Date().toISOString(),
-          historico: {
-            status: "entregue",
-            observacao: msgObs,
-          },
-        },
+      await supabase.from("os_historico").insert({
+        os_id: os.id,
+        status: "entregue",
+        observacao: msgObs,
+        usuario_id: user.user?.id ?? null,
+        usuario_nome: perfil?.nome ?? user.user?.email ?? null,
       });
 
       queryClient.invalidateQueries({ queryKey: ["os", id] });
@@ -255,8 +288,7 @@ function DetalheOS() {
         valorExtenso: converterParaExtenso(valorTotal),
         referente: `Serviços e peças da OS #${os.numero} (${modeloAparelho})`,
         formaPagamento: encerramento?.pagamento?.forma || "pix",
-        dataEmissao:
-          encerramento?.pagamento?.dataPagamento || os.entregue_em || new Date().toISOString(),
+        dataEmissao: encerramento?.pagamento?.dataPagamento || os.entregue_em || new Date().toISOString(),
         cidade: "Manaus - AM",
         emitenteNome: os.profiles?.nome || "BR3 Tech",
         observacoes: encerramento?.pagamento?.observacoes || undefined,
@@ -278,10 +310,12 @@ function DetalheOS() {
         encerramento,
       );
 
-      await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
-        method: "PATCH",
-        json: { estado_fisico: novoEstadoFisico },
-      });
+      const { error } = await supabase
+        .from("ordens_servico")
+        .update({ estado_fisico: novoEstadoFisico })
+        .eq("id", os.id);
+
+      if (error) throw error;
       queryClient.invalidateQueries({ queryKey: ["os", id] });
       toast.success("Evidências fotográficas salvas com sucesso!");
     } catch (err) {
@@ -378,8 +412,7 @@ function DetalheOS() {
                   className="gap-1.5 font-bold border-emerald-500/50 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
                   title="Visualizar e Imprimir Recibo Oficial de Pagamento"
                 >
-                  <Receipt className="h-4 w-4 text-emerald-400" /> Recibo (
-                  {encerramento.pagamento.reciboNumero})
+                  <Receipt className="h-4 w-4 text-emerald-400" /> Recibo ({encerramento.pagamento.reciboNumero})
                 </Button>
               )}
             </>
@@ -656,18 +689,7 @@ function DetalheOS() {
           </section>
 
           <section className="rounded-2xl border border-border bg-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-base font-bold">Serviço e orçamento</h2>
-              {os.orcamento_id && (
-                <Link
-                  to="/orcamentos/$id"
-                  params={{ id: os.orcamento_id }}
-                  className="inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2.5 py-0.5 text-xs font-semibold text-blue-400 hover:bg-blue-500/20"
-                >
-                  Originada de Orçamento →
-                </Link>
-              )}
-            </div>
+            <h2 className="text-base font-bold">Serviço e orçamento</h2>
             <dl className="mt-4 grid gap-4 sm:grid-cols-2">
               <Linha rotulo="Defeito relatado" valor={os.defeito_relatado} />
               <Linha rotulo="Diagnóstico" valor={os.diagnostico} />
@@ -686,9 +708,7 @@ function DetalheOS() {
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-500/20 pb-3">
                 <div className="flex items-center gap-2">
                   <Receipt className="h-5 w-5 text-emerald-500" />
-                  <h2 className="text-base font-bold text-foreground">
-                    Faturamento & Pagamento da OS
-                  </h2>
+                  <h2 className="text-base font-bold text-foreground">Faturamento & Pagamento da OS</h2>
                   <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400">
                     {TIPOS_PAGAMENTO_OS_LABELS[encerramento.pagamento.tipo]}
                   </span>
@@ -719,9 +739,7 @@ function DetalheOS() {
                 </div>
 
                 <div className="p-3 rounded-xl border border-border bg-card">
-                  <span className="text-muted-foreground block text-[11px]">
-                    Forma de Pagamento:
-                  </span>
+                  <span className="text-muted-foreground block text-[11px]">Forma de Pagamento:</span>
                   <span className="text-sm font-bold text-foreground">
                     {FORMAS_PAGAMENTO_LABELS[encerramento.pagamento.forma]}
                   </span>
@@ -733,9 +751,7 @@ function DetalheOS() {
                 </div>
 
                 <div className="p-3 rounded-xl border border-border bg-card">
-                  <span className="text-muted-foreground block text-[11px]">
-                    Data do Pagamento:
-                  </span>
+                  <span className="text-muted-foreground block text-[11px]">Data do Pagamento:</span>
                   <span className="text-xs font-semibold text-foreground">
                     {dataHora(encerramento.pagamento.dataPagamento)}
                   </span>
@@ -751,8 +767,7 @@ function DetalheOS() {
 
               {encerramento.pagamento.desconto && encerramento.pagamento.desconto > 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  * Desconto concedido de <strong>{moeda(encerramento.pagamento.desconto)}</strong>{" "}
-                  sobre o total da OS ({moeda(total)}).
+                  * Desconto concedido de <strong>{moeda(encerramento.pagamento.desconto)}</strong> sobre o total da OS ({moeda(total)}).
                 </p>
               ) : null}
 
@@ -765,9 +780,7 @@ function DetalheOS() {
                     className="gap-2 font-bold bg-emerald-600 hover:bg-emerald-500 text-white text-xs shadow-sm cursor-pointer"
                   >
                     <Receipt className="h-4 w-4" />
-                    <span>
-                      Visualizar / Imprimir Recibo ({encerramento.pagamento.reciboNumero})
-                    </span>
+                    <span>Visualizar / Imprimir Recibo ({encerramento.pagamento.reciboNumero})</span>
                   </Button>
 
                   {telefone && (
@@ -782,12 +795,12 @@ function DetalheOS() {
                         href={linkWhatsApp(
                           telefone,
                           `*COMPROVANTE DE RECIBO DE PAGAMENTO — BR3 TECH*\n\n` +
-                            `📄 *Recibo:* ${encerramento.pagamento.reciboNumero}\n` +
-                            `👤 *Cliente:* ${nomeCliente}\n` +
-                            `💰 *Valor:* ${moeda(encerramento.pagamento.valorPago)}\n` +
-                            `💳 *Forma:* ${FORMAS_PAGAMENTO_LABELS[encerramento.pagamento.forma]}\n` +
-                            `📝 *Referente a:* Serviços e peças da OS #${os.numero} (${modeloAparelho})\n\n` +
-                            `*BR3 Tech — Manaus/AM*`,
+                          `📄 *Recibo:* ${encerramento.pagamento.reciboNumero}\n` +
+                          `👤 *Cliente:* ${nomeCliente}\n` +
+                          `💰 *Valor:* ${moeda(encerramento.pagamento.valorPago)}\n` +
+                          `💳 *Forma:* ${FORMAS_PAGAMENTO_LABELS[encerramento.pagamento.forma]}\n` +
+                          `📝 *Referente a:* Serviços e peças da OS #${os.numero} (${modeloAparelho})\n\n` +
+                          `*BR3 Tech — Manaus/AM*`
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -800,7 +813,7 @@ function DetalheOS() {
                 </div>
               )}
             </section>
-          ) : status === "pronta" || status === "em_reparo" ? (
+          ) : (status === "pronta" || status === "em_reparo") ? (
             <section className="rounded-2xl border border-dashed border-emerald-500/40 bg-emerald-500/5 p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
@@ -1366,14 +1379,19 @@ function DetalheOS() {
         onAplicarLaudo={async (textoLaudo) => {
           setObservacao((prev) => (prev ? `${prev}\n\n${textoLaudo}` : textoLaudo));
           try {
-            await apiFetch(`/api/ordens/${encodeURIComponent(os.id)}`, {
-              method: "PATCH",
-              json: {
-                historico: {
-                  status,
-                  observacao: `[Laudo Pericial Google AI Studio]\n${textoLaudo}`.slice(0, 500),
-                },
-              },
+            const { data: user } = await supabase.auth.getUser();
+            const { data: perfil } = await supabase
+              .from("profiles")
+              .select("nome")
+              .eq("id", user.user?.id ?? "")
+              .maybeSingle();
+
+            await supabase.from("os_historico").insert({
+              os_id: os.id,
+              status: status,
+              observacao: `[Laudo Pericial Google AI Studio]\n${textoLaudo}`.slice(0, 500),
+              usuario_id: user.user?.id ?? null,
+              usuario_nome: perfil?.nome ?? "Google AI Studio",
             });
             queryClient.invalidateQueries({ queryKey: ["os", id] });
             toast.success("Laudo do Gemini salvo no histórico da OS!");

@@ -1,10 +1,10 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, FileSpreadsheet, Plus } from "lucide-react";
+import { AlertTriangle, CalendarClock, Plus } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import { ABERTAS, moeda, dataCurta, STATUS_LABEL, type OsStatus } from "@/lib/br3";
 
 export const Route = createFileRoute("/_authenticated/painel")({
@@ -31,30 +31,31 @@ function Painel() {
     queryKey: ["painel"],
     queryFn: async () => {
       try {
-        const res = await apiFetch<{
-          ordens: Array<any>;
-          pecas: Array<any>;
-          orcamentos: Array<any>;
-        }>("/api/painel");
-        return {
-          ordens: res.ordens || [],
-          pecas: res.pecas || [],
-          orcamentos: res.orcamentos || [],
-        };
+        const [ordens, pecas] = await Promise.all([
+          supabase
+            .from("ordens_servico")
+            .select(
+              "id, numero, status, prazo, valor_pecas, valor_mao_obra, entregue_em, clientes(nome)",
+            )
+            .order("created_at", { ascending: false }),
+          supabase.from("pecas").select("id, nome, quantidade, quantidade_minima"),
+        ]);
+        if (ordens.error) {
+          console.warn("Aviso ao carregar ordens de serviço no painel:", ordens.error);
+        }
+        if (pecas.error) {
+          console.warn("Aviso ao carregar peças no painel:", pecas.error);
+        }
+        return { ordens: ordens.data || [], pecas: pecas.data || [] };
       } catch (err) {
         console.error("Falha ao carregar dados do painel:", err);
-        return { ordens: [], pecas: [], orcamentos: [] };
+        return { ordens: [], pecas: [] };
       }
     },
   });
 
   const ordens = data?.ordens ?? [];
   const pecasBaixas = (data?.pecas ?? []).filter((p) => p.quantidade <= p.quantidade_minima);
-  const orcamentos = data?.orcamentos ?? [];
-  const orcPendentes = orcamentos.filter((o) => o.status === "aguardando_aprovacao").length;
-  const orcValorNegociacao = orcamentos
-    .filter((o) => o.status === "aguardando_aprovacao")
-    .reduce((soma, o) => soma + Number(o.valor_total || 0), 0);
 
   const conta = (s: OsStatus) => ordens.filter((o) => o.status === s).length;
   const abertas = ordens.filter((o) => ABERTAS.includes(o.status as OsStatus)).length;
@@ -118,40 +119,20 @@ function Painel() {
           </section>
 
           <section className="grid gap-4 md:grid-cols-3">
-            <div className="grid gap-4">
-              <Link
-                to="/financeiro"
-                className="rounded-2xl border border-border bg-card p-5 transition-colors hover:border-primary block group"
-              >
-                <div className="flex items-center justify-between text-sm text-muted-foreground">
-                  <span>Faturamento do mês (entregues)</span>
-                  <span className="text-xs text-primary font-semibold group-hover:underline">
-                    Financeiro & Recibos →
-                  </span>
-                </div>
-                <p className="mt-2 font-display text-2xl font-extrabold text-primary">
-                  {moeda(faturamento)}
-                </p>
-              </Link>
-
-              <Link
-                to="/orcamentos"
-                className="rounded-2xl border border-border bg-card p-5 transition-colors hover:border-primary block group"
-              >
-                <div className="flex items-center justify-between text-sm text-muted-foreground">
-                  <span className="flex items-center gap-1.5">
-                    <FileSpreadsheet className="h-4 w-4 text-primary" />
-                    Orçamentos em negociação ({orcPendentes})
-                  </span>
-                  <span className="text-xs text-primary font-semibold group-hover:underline">
-                    Abrir Orçamentos →
-                  </span>
-                </div>
-                <p className="mt-2 font-display text-2xl font-extrabold text-foreground">
-                  {moeda(orcValorNegociacao)}
-                </p>
-              </Link>
-            </div>
+            <Link
+              to="/financeiro"
+              className="rounded-2xl border border-border bg-card p-5 transition-colors hover:border-primary block group"
+            >
+              <div className="flex items-center justify-between text-sm text-muted-foreground">
+                <span>Faturamento do mês (entregues)</span>
+                <span className="text-xs text-primary font-semibold group-hover:underline">
+                  Financeiro & Recibos →
+                </span>
+              </div>
+              <p className="mt-2 font-display text-2xl font-extrabold text-primary">
+                {moeda(faturamento)}
+              </p>
+            </Link>
 
             <div className="rounded-2xl border border-border bg-card p-5 md:col-span-2">
               <div className="flex items-center gap-2">

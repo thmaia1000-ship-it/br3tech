@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { getCurrentUser } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import {
   buscarAdministradores,
   validarSenhaAdmin,
@@ -87,14 +87,26 @@ export function ModalReaberturaOS({
   const { data: usuarioAtual } = useQuery({
     queryKey: ["usuario-logado-reabertura"],
     queryFn: async () => {
-      const user = await getCurrentUser();
-      if (!user) return null;
+      const { data } = await supabase.auth.getUser();
+      if (!data.user) return null;
+
+      const [roleResp, profileResp] = await Promise.all([
+        supabase.from("user_roles").select("role").eq("user_id", data.user.id).maybeSingle(),
+        supabase.from("profiles").select("nome").eq("id", data.user.id).maybeSingle(),
+      ]);
+
+      const role = (roleResp.data?.role as AppRole) || null;
+      const nome =
+        profileResp.data?.nome ||
+        data.user.user_metadata?.nome ||
+        data.user.email?.split("@")[0] ||
+        "Colaborador";
 
       return {
-        id: user.id,
-        email: user.email || "",
-        nome: user.nome || user.email?.split("@")[0] || "Colaborador",
-        role: user.role,
+        id: data.user.id,
+        email: data.user.email || "",
+        nome,
+        role,
       };
     },
     enabled: aberto,

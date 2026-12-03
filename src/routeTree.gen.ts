@@ -18,15 +18,10 @@ import { Route as AuthenticatedPainelRouteImport } from './routes/_authenticated
 import { Route as AuthenticatedUsuariosRouteImport } from './routes/_authenticated/usuarios'
 import { Route as AprovacaoIdRouteImport } from './routes/aprovacao.$id'
 import { Route as DiagnosticoIdRouteImport } from './routes/diagnostico.$id'
-import { Route as OrcamentoTokenRouteImport } from './routes/orcamento.$token'
 import { Route as AuthenticatedClientesIndexRouteImport } from './routes/_authenticated/clientes.index'
-import { Route as AuthenticatedOrcamentosIndexRouteImport } from './routes/_authenticated/orcamentos.index'
-import { Route as AuthenticatedOrcamentosIdRouteImport } from './routes/_authenticated/orcamentos.$id'
-import { Route as AuthenticatedOrcamentosNovoRouteImport } from './routes/_authenticated/orcamentos.novo'
 import { Route as AuthenticatedOrdensIndexRouteImport } from './routes/_authenticated/ordens.index'
 import { Route as AuthenticatedOrdensIdRouteImport } from './routes/_authenticated/ordens.$id'
 import { Route as AuthenticatedOrdensNovaRouteImport } from './routes/_authenticated/ordens.nova'
-import { Route as AuthenticatedOrcamentosIdEditarRouteImport } from './routes/_authenticated/orcamentos.$id_.editar'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -72,33 +67,10 @@ const DiagnosticoIdRoute = DiagnosticoIdRouteImport.update({
   path: '/diagnostico/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const OrcamentoTokenRoute = OrcamentoTokenRouteImport.update({
-  id: '/orcamento/$token',
-  path: '/orcamento/$token',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const AuthenticatedClientesIndexRoute =
   AuthenticatedClientesIndexRouteImport.update({
     id: '/clientes/',
     path: '/clientes/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedOrcamentosIndexRoute =
-  AuthenticatedOrcamentosIndexRouteImport.update({
-    id: '/orcamentos/',
-    path: '/orcamentos/',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedOrcamentosIdRoute =
-  AuthenticatedOrcamentosIdRouteImport.update({
-    id: '/orcamentos/$id',
-    path: '/orcamentos/$id',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
-const AuthenticatedOrcamentosNovoRoute =
-  AuthenticatedOrcamentosNovoRouteImport.update({
-    id: '/orcamentos/novo',
-    path: '/orcamentos/novo',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedOrdensIndexRoute =
@@ -117,12 +89,6 @@ const AuthenticatedOrdensNovaRoute = AuthenticatedOrdensNovaRouteImport.update({
   path: '/ordens/nova',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
-const AuthenticatedOrcamentosIdEditarRoute =
-  AuthenticatedOrcamentosIdEditarRouteImport.update({
-    id: '/orcamentos/$id_/editar',
-    path: '/orcamentos/$id/editar',
-    getParentRoute: () => AuthenticatedRouteRoute,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -133,15 +99,10 @@ export interface FileRoutesByFullPath {
   '/usuarios': typeof AuthenticatedUsuariosRoute
   '/aprovacao/$id': typeof AprovacaoIdRoute
   '/diagnostico/$id': typeof DiagnosticoIdRoute
-  '/orcamento/$token': typeof OrcamentoTokenRoute
-  '/orcamentos/$id': typeof AuthenticatedOrcamentosIdRoute
-  '/orcamentos/novo': typeof AuthenticatedOrcamentosNovoRoute
   '/ordens/$id': typeof AuthenticatedOrdensIdRoute
   '/ordens/nova': typeof AuthenticatedOrdensNovaRoute
   '/clientes/': typeof AuthenticatedClientesIndexRoute
-  '/orcamentos/': typeof AuthenticatedOrcamentosIndexRoute
   '/ordens/': typeof AuthenticatedOrdensIndexRoute
-  '/orcamentos/$id/editar': typeof AuthenticatedOrcamentosIdEditarRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -152,15 +113,10 @@ export interface FileRoutesByTo {
   '/usuarios': typeof AuthenticatedUsuariosRoute
   '/aprovacao/$id': typeof AprovacaoIdRoute
   '/diagnostico/$id': typeof DiagnosticoIdRoute
-  '/orcamento/$token': typeof OrcamentoTokenRoute
-  '/orcamentos/$id': typeof AuthenticatedOrcamentosIdRoute
-  '/orcamentos/novo': typeof AuthenticatedOrcamentosNovoRoute
   '/ordens/$id': typeof AuthenticatedOrdensIdRoute
   '/ordens/nova': typeof AuthenticatedOrdensNovaRoute
   '/clientes': typeof AuthenticatedClientesIndexRoute
-  '/orcamentos': typeof AuthenticatedOrcamentosIndexRoute
   '/ordens': typeof AuthenticatedOrdensIndexRoute
-  '/orcamentos/$id/editar': typeof AuthenticatedOrcamentosIdEditarRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -173,15 +129,10 @@ export interface FileRoutesById {
   '/_authenticated/usuarios': typeof AuthenticatedUsuariosRoute
   '/aprovacao/$id': typeof AprovacaoIdRoute
   '/diagnostico/$id': typeof DiagnosticoIdRoute
-  '/orcamento/$token': typeof OrcamentoTokenRoute
-  '/_authenticated/orcamentos/$id': typeof AuthenticatedOrcamentosIdRoute
-  '/_authenticated/orcamentos/novo': typeof AuthenticatedOrcamentosNovoRoute
   '/_authenticated/ordens/$id': typeof AuthenticatedOrdensIdRoute
   '/_authenticated/ordens/nova': typeof AuthenticatedOrdensNovaRoute
   '/_authenticated/clientes/': typeof AuthenticatedClientesIndexRoute
-  '/_authenticated/orcamentos/': typeof AuthenticatedOrcamentosIndexRoute
   '/_authenticated/ordens/': typeof AuthenticatedOrdensIndexRoute
-  '/_authenticated/orcamentos/$id_/editar': typeof AuthenticatedOrcamentosIdEditarRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -194,15 +145,10 @@ export interface FileRouteTypes {
     | '/usuarios'
     | '/aprovacao/$id'
     | '/diagnostico/$id'
-    | '/orcamento/$token'
-    | '/orcamentos/$id'
-    | '/orcamentos/novo'
     | '/ordens/$id'
     | '/ordens/nova'
     | '/clientes/'
-    | '/orcamentos/'
     | '/ordens/'
-    | '/orcamentos/$id/editar'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -213,15 +159,10 @@ export interface FileRouteTypes {
     | '/usuarios'
     | '/aprovacao/$id'
     | '/diagnostico/$id'
-    | '/orcamento/$token'
-    | '/orcamentos/$id'
-    | '/orcamentos/novo'
     | '/ordens/$id'
     | '/ordens/nova'
     | '/clientes'
-    | '/orcamentos'
     | '/ordens'
-    | '/orcamentos/$id/editar'
   id:
     | '__root__'
     | '/'
@@ -233,15 +174,10 @@ export interface FileRouteTypes {
     | '/_authenticated/usuarios'
     | '/aprovacao/$id'
     | '/diagnostico/$id'
-    | '/orcamento/$token'
-    | '/_authenticated/orcamentos/$id'
-    | '/_authenticated/orcamentos/novo'
     | '/_authenticated/ordens/$id'
     | '/_authenticated/ordens/nova'
     | '/_authenticated/clientes/'
-    | '/_authenticated/orcamentos/'
     | '/_authenticated/ordens/'
-    | '/_authenticated/orcamentos/$id_/editar'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -251,7 +187,6 @@ export interface RootRouteChildren {
   RedefinirSenhaRoute: typeof RedefinirSenhaRoute
   AprovacaoIdRoute: typeof AprovacaoIdRoute
   DiagnosticoIdRoute: typeof DiagnosticoIdRoute
-  OrcamentoTokenRoute: typeof OrcamentoTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -319,39 +254,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DiagnosticoIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/orcamento/$token': {
-      id: '/orcamento/$token'
-      path: '/orcamento/$token'
-      fullPath: '/orcamento/$token'
-      preLoaderRoute: typeof OrcamentoTokenRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/_authenticated/clientes/': {
       id: '/_authenticated/clientes/'
       path: '/clientes'
       fullPath: '/clientes/'
       preLoaderRoute: typeof AuthenticatedClientesIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/orcamentos/': {
-      id: '/_authenticated/orcamentos/'
-      path: '/orcamentos'
-      fullPath: '/orcamentos/'
-      preLoaderRoute: typeof AuthenticatedOrcamentosIndexRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/orcamentos/$id': {
-      id: '/_authenticated/orcamentos/$id'
-      path: '/orcamentos/$id'
-      fullPath: '/orcamentos/$id'
-      preLoaderRoute: typeof AuthenticatedOrcamentosIdRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
-    '/_authenticated/orcamentos/novo': {
-      id: '/_authenticated/orcamentos/novo'
-      path: '/orcamentos/novo'
-      fullPath: '/orcamentos/novo'
-      preLoaderRoute: typeof AuthenticatedOrcamentosNovoRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/ordens/': {
@@ -375,13 +282,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOrdensNovaRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
-    '/_authenticated/orcamentos/$id_/editar': {
-      id: '/_authenticated/orcamentos/$id_/editar'
-      path: '/orcamentos/$id/editar'
-      fullPath: '/orcamentos/$id/editar'
-      preLoaderRoute: typeof AuthenticatedOrcamentosIdEditarRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
-    }
   }
 }
 
@@ -389,28 +289,20 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedFinanceiroRoute: typeof AuthenticatedFinanceiroRoute
   AuthenticatedPainelRoute: typeof AuthenticatedPainelRoute
   AuthenticatedUsuariosRoute: typeof AuthenticatedUsuariosRoute
-  AuthenticatedOrcamentosIdRoute: typeof AuthenticatedOrcamentosIdRoute
-  AuthenticatedOrcamentosNovoRoute: typeof AuthenticatedOrcamentosNovoRoute
   AuthenticatedOrdensIdRoute: typeof AuthenticatedOrdensIdRoute
   AuthenticatedOrdensNovaRoute: typeof AuthenticatedOrdensNovaRoute
   AuthenticatedClientesIndexRoute: typeof AuthenticatedClientesIndexRoute
-  AuthenticatedOrcamentosIndexRoute: typeof AuthenticatedOrcamentosIndexRoute
   AuthenticatedOrdensIndexRoute: typeof AuthenticatedOrdensIndexRoute
-  AuthenticatedOrcamentosIdEditarRoute: typeof AuthenticatedOrcamentosIdEditarRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedFinanceiroRoute: AuthenticatedFinanceiroRoute,
   AuthenticatedPainelRoute: AuthenticatedPainelRoute,
   AuthenticatedUsuariosRoute: AuthenticatedUsuariosRoute,
-  AuthenticatedOrcamentosIdRoute: AuthenticatedOrcamentosIdRoute,
-  AuthenticatedOrcamentosNovoRoute: AuthenticatedOrcamentosNovoRoute,
   AuthenticatedOrdensIdRoute: AuthenticatedOrdensIdRoute,
   AuthenticatedOrdensNovaRoute: AuthenticatedOrdensNovaRoute,
   AuthenticatedClientesIndexRoute: AuthenticatedClientesIndexRoute,
-  AuthenticatedOrcamentosIndexRoute: AuthenticatedOrcamentosIndexRoute,
   AuthenticatedOrdensIndexRoute: AuthenticatedOrdensIndexRoute,
-  AuthenticatedOrcamentosIdEditarRoute: AuthenticatedOrcamentosIdEditarRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
@@ -423,7 +315,6 @@ const rootRouteChildren: RootRouteChildren = {
   RedefinirSenhaRoute: RedefinirSenhaRoute,
   AprovacaoIdRoute: AprovacaoIdRoute,
   DiagnosticoIdRoute: DiagnosticoIdRoute,
-  OrcamentoTokenRoute: OrcamentoTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

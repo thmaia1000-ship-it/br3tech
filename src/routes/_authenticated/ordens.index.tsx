@@ -21,7 +21,7 @@ import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ModalReaberturaOS } from "@/components/ModalReaberturaOS";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import {
   ABERTAS,
   OS_STATUS,
@@ -98,8 +98,14 @@ function Ordens() {
   const { data, isLoading } = useQuery({
     queryKey: ["ordens"],
     queryFn: async () => {
-      const res = await apiFetch<{ ordens: any[] }>("/api/ordens");
-      return res.ordens || [];
+      const { data, error } = await supabase
+        .from("ordens_servico")
+        .select(
+          "id, numero, status, prazo, aparelho, marca, modelo, valor_pecas, valor_mao_obra, created_at, entregue_em, estado_fisico, defeito_relatado, clientes(nome, telefone)",
+        )
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return data;
     },
   });
 

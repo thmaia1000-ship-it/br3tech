@@ -33,15 +33,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { getCurrentUser, subscribeAuth } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 import { desconectarSeSessaoExpirou } from "@/lib/inatividade";
 
 export const Route = createFileRoute("/")({
   ssr: false,
   beforeLoad: async () => {
     if (typeof window === "undefined") return;
-    const user = await getCurrentUser({ timeoutMs: 3500 });
-    if (user) {
+    const { data } = await supabase.auth.getSession();
+    if (data?.session?.user) {
       if (await desconectarSeSessaoExpirou()) {
         throw redirect({ to: "/auth", search: { motivo: "inatividade" } });
       }
@@ -191,16 +191,16 @@ function Entrada() {
       window.location.replace("/painel");
     };
 
-    getCurrentUser().then((user) => {
-      void aplicarDestino(!!user);
+    supabase.auth.getSession().then(({ data }) => {
+      void aplicarDestino(!!data.session?.user);
     });
 
-    const unsubscribe = subscribeAuth((event) => {
-      void aplicarDestino(event !== "SIGNED_OUT");
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      void aplicarDestino(!!session?.user);
     });
 
     return () => {
-      unsubscribe();
+      listener.subscription.unsubscribe();
     };
   }, []);
 

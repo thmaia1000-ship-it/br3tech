@@ -1,6 +1,6 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Eye, EyeOff } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 
@@ -8,7 +8,7 @@ import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { apiFetch } from "@/lib/api-client";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/redefinir-senha")({
   ssr: false,
@@ -35,19 +35,9 @@ function Redefinir() {
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
 
-  const token = useMemo(() => {
-    if (typeof window === "undefined") return "";
-    return (new URLSearchParams(window.location.search).get("token") || "").trim();
-  }, []);
-
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
     setErro(null);
-    if (token.length < 16) {
-      setErro("Link inválido ou incompleto. Solicite um novo link ao administrador.");
-      return;
-    }
-
     const ok = z
       .string()
       .min(8, "A senha precisa ter pelo menos 8 caracteres")
@@ -57,22 +47,14 @@ function Redefinir() {
     if (senha !== confirma) return setErro("As senhas não são iguais.");
 
     setEnviando(true);
-    try {
-      await apiFetch("/api/auth/reset-password", {
-        method: "POST",
-        json: { token, novaSenha: senha },
-      });
-      toast.success("Senha alterada com sucesso. Faça login com sua nova senha.");
-      navigate({ to: "/auth" });
-    } catch (err) {
-      setErro(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível alterar a senha. Solicite um novo link ao administrador.",
-      );
-    } finally {
-      setEnviando(false);
+    const { error } = await supabase.auth.updateUser({ password: senha });
+    setEnviando(false);
+    if (error) {
+      setErro("Não foi possível alterar a senha. Abra o link do e-mail novamente.");
+      return;
     }
+    toast.success("Senha alterada com sucesso.");
+    navigate({ to: "/painel" });
   }
 
   return (
@@ -94,11 +76,6 @@ function Redefinir() {
               Escolha uma senha com pelo menos 8 caracteres.
             </p>
           </div>
-          {!token && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
-              Abra esta página utilizando o link temporário gerado pelo Administrador na tela de Usuários.
-            </div>
-          )}
           <div className="grid gap-1.5">
             <Label htmlFor="senha">Nova senha</Label>
             <div className="relative">
@@ -156,14 +133,9 @@ function Redefinir() {
               {erro}
             </p>
           )}
-          <Button type="submit" disabled={enviando || !token}>
+          <Button type="submit" disabled={enviando}>
             {enviando ? "Salvando..." : "Salvar senha"}
           </Button>
-          <div className="text-center text-xs">
-            <Link to="/auth" className="text-primary hover:underline">
-              Voltar para o login
-            </Link>
-          </div>
         </form>
       </div>
     </div>
