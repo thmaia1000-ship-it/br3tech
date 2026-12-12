@@ -1,32 +1,15 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import {
-  LogOut,
-  LayoutDashboard,
-  Wrench,
-  Users,
-  ShieldCheck,
-  Menu,
-  Banknote,
-  Download,
-  Plus,
-  X,
-} from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Link, useNavigate, useRouteContext } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LogOut, Menu, Download, Plus, X } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { ModalDownloads } from "@/components/ModalDownloads";
 import { supabase } from "@/integrations/supabase/client";
 import { limparMotivoInatividade, limparRegistroInatividade } from "@/lib/inatividade";
-
-const NAV = [
-  { to: "/painel", label: "Painel", icon: LayoutDashboard },
-  { to: "/ordens", label: "Ordens de serviço", icon: Wrench },
-  { to: "/clientes", label: "Clientes", icon: Users },
-  { to: "/financeiro", label: "Financeiro", icon: Banknote },
-  { to: "/usuarios", label: "Administração", icon: ShieldCheck },
-] as const;
+import { MENUS_PRINCIPAIS } from "@/lib/navegacao";
+import { obterAcessoUsuarioAtual, podeAcessarRota, type UsuarioAcesso } from "@/lib/permissoes";
 
 export function AppShell({
   title,
@@ -41,6 +24,31 @@ export function AppShell({
   const queryClient = useQueryClient();
   const [aberto, setAberto] = useState(false);
   const [modalDownloadsAberto, setModalDownloadsAberto] = useState(false);
+
+  const routeContext = useRouteContext({
+    strict: false,
+  }) as { user?: { id?: string } | null; acesso?: UsuarioAcesso | null } | undefined;
+
+  const { data: acesso } = useQuery({
+    queryKey: ["usuario-acesso", routeContext?.user?.id ?? "atual"],
+    queryFn: () => obterAcessoUsuarioAtual(),
+    initialData: routeContext?.acesso ?? undefined,
+    staleTime: 60_000,
+  });
+
+  // Fallback conservador ("tecnico") caso o papel ainda não tenha sido carregado
+  const roleEfetiva = acesso?.role ?? "tecnico";
+  const navPermitida = useMemo(
+    () => MENUS_PRINCIPAIS.filter((item) => podeAcessarRota(roleEfetiva, item.to)),
+    [roleEfetiva],
+  );
+  const quickLinks = useMemo(
+    () => navPermitida.filter((item) => item.to !== "/usuarios"),
+    [navPermitida],
+  );
+  const quickSplit = quickLinks.length > 4 ? 3 : Math.floor(quickLinks.length / 2);
+  const quickLeft = quickLinks.slice(0, quickSplit);
+  const quickRight = quickLinks.slice(quickSplit);
 
   async function sair() {
     limparRegistroInatividade();
@@ -59,19 +67,23 @@ export function AppShell({
             <Logo />
           </Link>
           <div className="flex shrink-0 items-center gap-1.5">
-            {/* Menus no Desktop */}
-            <nav className="hidden items-center gap-1 md:flex">
-              {NAV.map((item) => (
+            {/* Menus no Computador */}
+            <nav
+              aria-label="Menu principal"
+              className="hidden items-center gap-0.5 lg:flex xl:gap-1"
+            >
+              {navPermitida.map((item) => (
                 <Link
                   key={item.to}
                   to={item.to}
-                  className="rounded-lg px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground xl:px-2.5 xl:text-sm"
                   activeProps={{
                     className:
                       "bg-secondary text-foreground shadow-sm shadow-black/20 font-semibold",
                   }}
                 >
-                  {item.label}
+                  <item.icon className="h-3.5 w-3.5 shrink-0 xl:h-4 xl:w-4" />
+                  <span>{item.label}</span>
                 </Link>
               ))}
             </nav>
@@ -99,22 +111,26 @@ export function AppShell({
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden"
+              className="lg:hidden"
               onClick={() => setAberto((v) => !v)}
               aria-label="Abrir menu"
+              aria-expanded={aberto}
             >
               {aberto ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </Button>
           </div>
         </div>
 
-        {/* Drawer Dropdown Mobile */}
+        {/* Drawer Dropdown para Dispositivos Móveis e Tablets */}
         {aberto && (
-          <nav className="grid gap-1 border-t border-border/60 bg-card/95 backdrop-blur-xl px-4 py-2.5 md:hidden shadow-xl animate-in slide-in-from-top-2">
+          <nav
+            aria-label="Menu completo"
+            className="grid gap-1 border-t border-border/60 bg-card/95 backdrop-blur-xl px-4 py-2.5 lg:hidden shadow-xl animate-in slide-in-from-top-2"
+          >
             <span className="text-[10px] uppercase font-bold tracking-wider text-muted-foreground px-2 py-1">
               Todos os Menus do Sistema
             </span>
-            {NAV.map((item) => (
+            {navPermitida.map((item) => (
               <Link
                 key={item.to}
                 to={item.to}
@@ -143,8 +159,8 @@ export function AppShell({
         )}
       </header>
 
-      {/* Conteúdo Principal com padding inferior para a barra mobile */}
-      <main className="mx-auto max-w-6xl px-4 py-6 pb-24 md:pb-8">
+      {/* Conteúdo Principal com padding inferior para a barra mobile/tablet */}
+      <main className="mx-auto max-w-6xl px-4 py-6 pb-24 lg:pb-8">
         <div className="mb-6 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
           <h1 className="truncate text-2xl font-bold">{title}</h1>
           {actions}
@@ -152,55 +168,46 @@ export function AppShell({
         {children}
       </main>
 
-      {/* BARRA INFERIOR FIXA DE NAVEGAÇÃO NO MOBILE (Android / PWA) */}
+      {/* BARRA INFERIOR FIXA DE NAVEGAÇÃO NO MOBILE E TABLET */}
       <nav
         aria-label="Navegação móvel rápida"
-        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-border/80 bg-card/95 py-1.5 px-2 backdrop-blur-xl md:hidden shadow-lg shadow-black/50 print:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 flex items-center justify-around border-t border-border/80 bg-card/95 py-1.5 px-1 sm:px-3 backdrop-blur-xl lg:hidden shadow-lg shadow-black/50 print:hidden"
       >
-        <Link
-          to="/painel"
-          className="flex flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
-          activeProps={{ className: "text-primary font-bold" }}
-        >
-          <LayoutDashboard className="h-5 w-5" />
-          <span>Painel</span>
-        </Link>
-
-        <Link
-          to="/ordens"
-          className="flex flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
-          activeProps={{ className: "text-primary font-bold" }}
-        >
-          <Wrench className="h-5 w-5" />
-          <span>Ordens</span>
-        </Link>
+        {quickLeft.map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 sm:gap-1 rounded-xl px-0.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
+            activeProps={{ className: "text-primary font-bold" }}
+          >
+            <item.icon className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+            <span className="max-w-full truncate">{item.mobileLabel}</span>
+          </Link>
+        ))}
 
         {/* Botão de Destaque central para Nova Ordem de Serviço */}
-        <Link
-          to="/ordens/nova"
-          className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:scale-105 active:scale-90"
-          title="Nova Ordem de Serviço"
-        >
-          <Plus className="h-6 w-6 stroke-[2.5]" />
-        </Link>
+        {podeAcessarRota(roleEfetiva, "/ordens") && (
+          <Link
+            to="/ordens/nova"
+            className="-mt-5 mx-1 flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/30 transition-transform hover:scale-105 active:scale-90"
+            title="Nova Ordem de Serviço"
+            aria-label="Nova Ordem de Serviço"
+          >
+            <Plus className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" />
+          </Link>
+        )}
 
-        <Link
-          to="/clientes"
-          className="flex flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
-          activeProps={{ className: "text-primary font-bold" }}
-        >
-          <Users className="h-5 w-5" />
-          <span>Clientes</span>
-        </Link>
-
-        <Link
-          to="/financeiro"
-          className="flex flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
-          activeProps={{ className: "text-primary font-bold" }}
-        >
-          <Banknote className="h-5 w-5" />
-          <span>Financeiro</span>
-        </Link>
+        {quickRight.map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 sm:gap-1 rounded-xl px-0.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-semibold text-muted-foreground transition-all hover:text-foreground active:scale-95"
+            activeProps={{ className: "text-primary font-bold" }}
+          >
+            <item.icon className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
+            <span className="max-w-full truncate">{item.mobileLabel}</span>
+          </Link>
+        ))}
       </nav>
 
       <ModalDownloads open={modalDownloadsAberto} onClose={() => setModalDownloadsAberto(false)} />

@@ -14,10 +14,6 @@ import {
   Film,
   ExternalLink,
   Download,
-  LayoutDashboard,
-  Wrench,
-  Users,
-  Banknote,
   Menu,
   X,
 } from "lucide-react";
@@ -35,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { desconectarSeSessaoExpirou } from "@/lib/inatividade";
+import { MENUS_PRINCIPAIS } from "@/lib/navegacao";
 
 export const Route = createFileRoute("/")({
   ssr: false,
@@ -162,13 +159,7 @@ const RECURSOS = [
   },
 ];
 
-const MENUS_SISTEMA = [
-  { to: "/painel", label: "Painel", icon: LayoutDashboard },
-  { to: "/ordens", label: "Ordens de serviço", icon: Wrench },
-  { to: "/clientes", label: "Clientes", icon: Users },
-  { to: "/financeiro", label: "Financeiro", icon: Banknote },
-  { to: "/usuarios", label: "Administração", icon: ShieldCheck },
-] as const;
+const MENUS_SISTEMA = MENUS_PRINCIPAIS;
 
 function Entrada() {
   const [estaLogado, setEstaLogado] = useState(false);
@@ -217,7 +208,7 @@ function Entrada() {
                 <Link
                   key={item.to}
                   to={item.to}
-                  className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                  className="whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   {item.label}
                 </Link>

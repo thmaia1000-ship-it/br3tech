@@ -9,6 +9,187 @@ import type { OsStatus } from "@/lib/br3";
 
 export type AppRole = Database["public"]["Enums"]["app_role"];
 
+export type ModuloRota =
+  "/painel" | "/ordens" | "/orcamentos" | "/clientes" | "/financeiro" | "/usuarios";
+
+export interface UsuarioAcesso {
+  userId: string;
+  nome: string;
+  email: string;
+  role: AppRole;
+  ativo: boolean;
+}
+
+export interface PermissoesOrcamento {
+  visualizar: boolean;
+  verValoresFinanceiros: boolean;
+  criarOuEditar: boolean;
+  enviarParaAprovacao: boolean;
+  alterarStatusAprovacao: boolean;
+  excluir: boolean;
+}
+
+const PRIORIDADE_PAPEIS: readonly AppRole[] = ["admin", "atendente", "tecnico"];
+
+export const ROTAS_PERMITIDAS_POR_PAPEL: Record<ModuloRota, readonly AppRole[]> = {
+  "/painel": ["admin", "atendente", "tecnico"],
+  "/ordens": ["admin", "atendente", "tecnico"],
+  "/orcamentos": ["admin", "atendente", "tecnico"],
+  "/clientes": ["admin", "atendente", "tecnico"],
+  "/financeiro": ["admin", "atendente"],
+  "/usuarios": ["admin"],
+};
+
+export const ROLE_INFO: Record<AppRole, { label: string; badgeClass: string; resumo: string }> = {
+  admin: {
+    label: "Administrador",
+    badgeClass: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+    resumo: "Acesso completo a orçamentos, aprovações, financeiro e usuários.",
+  },
+  atendente: {
+    label: "Atendente",
+    badgeClass: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    resumo: "Gestão comercial de orçamentos, envio ao cliente e aprovações.",
+  },
+  tecnico: {
+    label: "Técnico",
+    badgeClass: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+    resumo: "Consulta técnica de orçamentos e abertura de ordens de serviço.",
+  },
+};
+
+export function normalizarModuloRota(pathname: string): ModuloRota | null {
+  const limpo = pathname.trim().toLowerCase();
+  const modulos: ModuloRota[] = [
+    "/painel",
+    "/ordens",
+    "/orcamentos",
+    "/clientes",
+    "/financeiro",
+    "/usuarios",
+  ];
+  for (const mod of modulos) {
+    if (limpo === mod || limpo.startsWith(`${mod}/`)) {
+      return mod;
+    }
+  }
+  return null;
+}
+
+export function podeAcessarRota(role: AppRole | null | undefined, pathname: string): boolean {
+  if (!role) return false;
+  const limpo = pathname.trim().toLowerCase();
+  if (limpo === "/orcamentos/novo" || limpo.startsWith("/orcamentos/novo/")) {
+    return obterPermissoesOrcamento(role).criarOuEditar;
+  }
+  const modulo = normalizarModuloRota(limpo);
+  if (!modulo) return true;
+  return ROTAS_PERMITIDAS_POR_PAPEL[modulo].includes(role);
+}
+
+export function obterPermissoesOrcamento(role: AppRole | null | undefined): PermissoesOrcamento {
+  if (role === "admin") {
+    return {
+      visualizar: true,
+      verValoresFinanceiros: true,
+      criarOuEditar: true,
+      enviarParaAprovacao: true,
+      alterarStatusAprovacao: true,
+      excluir: true,
+    };
+  }
+  if (role === "atendente") {
+    return {
+      visualizar: true,
+      verValoresFinanceiros: true,
+      criarOuEditar: true,
+      enviarParaAprovacao: true,
+      alterarStatusAprovacao: true,
+      excluir: false,
+    };
+  }
+  if (role === "tecnico") {
+    return {
+      visualizar: true,
+      verValoresFinanceiros: false,
+      criarOuEditar: false,
+      enviarParaAprovacao: false,
+      alterarStatusAprovacao: false,
+      excluir: false,
+    };
+  }
+  return {
+    visualizar: false,
+    verValoresFinanceiros: false,
+    criarOuEditar: false,
+    enviarParaAprovacao: false,
+    alterarStatusAprovacao: false,
+    excluir: false,
+  };
+}
+
+function resolverMaiorPrivilegio(roles: AppRole[]): AppRole | null {
+  for (const candidato of PRIORIDADE_PAPEIS) {
+    if (roles.includes(candidato)) return candidato;
+  }
+  return null;
+}
+
+export async function obterAcessoUsuarioAtual(
+  user?: {
+    id: string;
+    email?: string | undefined;
+    user_metadata?: Record<string, unknown> | undefined;
+  } | null,
+): Promise<UsuarioAcesso | null> {
+  let usuarioResolvido = user ?? null;
+  if (!usuarioResolvido) {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data?.user) return null;
+    usuarioResolvido = {
+      id: data.user.id,
+      email: data.user.email,
+      user_metadata: data.user.user_metadata,
+    };
+  }
+  const alvo = usuarioResolvido;
+
+  const [profileResp, rolesResp] = await Promise.all([
+    supabase.from("profiles").select("nome, email, ativo").eq("id", alvo.id).maybeSingle(),
+    supabase.from("user_roles").select("role").eq("user_id", alvo.id),
+  ]);
+
+  const rolesLista = (rolesResp.data ?? []).map((r) => r.role as AppRole);
+  let roleResolvida = resolverMaiorPrivilegio(rolesLista);
+
+  if (!roleResolvida) {
+    const { count: totalRoles } = await supabase
+      .from("user_roles")
+      .select("id", { count: "exact", head: true });
+
+    if (totalRoles === 0) {
+      roleResolvida = "admin";
+    } else {
+      const metaRole = alvo.user_metadata?.["role"];
+      roleResolvida =
+        metaRole === "admin" || metaRole === "atendente" || metaRole === "tecnico"
+          ? metaRole
+          : "atendente";
+    }
+  }
+
+  const nomeMeta =
+    typeof alvo.user_metadata?.["nome"] === "string" ? alvo.user_metadata["nome"] : "";
+
+  return {
+    userId: alvo.id,
+    nome: profileResp.data?.nome || nomeMeta || alvo.email?.split("@")[0] || "Colaborador",
+    email: profileResp.data?.email || alvo.email || "",
+    role: roleResolvida,
+    ativo: profileResp.data ? Boolean(profileResp.data.ativo) : true,
+  };
+}
+
 export interface ReaberturaRegistro {
   dataHora: string;
   autorizadoPorAdminNome: string;

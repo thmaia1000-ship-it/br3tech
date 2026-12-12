@@ -247,11 +247,12 @@
 
   /* Oculta completamente o #root e tudo fora do modal no body para que nenhuma página de fundo vá para a impressora */
   #root,
-  body > *:not(#modal-termo-garantia) {
+  body > *:not(#modal-termo-garantia):not(#modal-orcamento-impresso) {
     display: none !important;
   }
 
-  #modal-termo-garantia {
+  #modal-termo-garantia,
+  #modal-orcamento-impresso {
     position: static !important;
     display: block !important;
     background: #ffffff !important;
@@ -267,7 +268,8 @@
     box-shadow: none !important;
   }
 
-  #modal-termo-garantia > div {
+  #modal-termo-garantia > div,
+  #modal-orcamento-impresso > div {
     border: none !important;
     box-shadow: none !important;
     padding: 0 !important;

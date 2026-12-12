@@ -8,13 +8,14 @@ import {
   obterUltimaInteracao,
   registrarInteracao,
 } from "@/lib/inatividade";
+import { obterAcessoUsuarioAtual, podeAcessarRota } from "@/lib/permissoes";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
-  beforeLoad: async () => {
+  beforeLoad: async ({ location }) => {
     // Se for execução de SSR no servidor (Node), não bloqueia aqui; a validação da sessão ocorre no browser
     if (typeof window === "undefined") {
-      return { user: null };
+      return { user: null, acesso: null };
     }
 
     // Checa sessão local rápida no browser
@@ -49,7 +50,28 @@ export const Route = createFileRoute("/_authenticated")({
       registrarInteracao(true);
     }
 
-    return { user };
+    let acesso = null;
+    try {
+      acesso = await obterAcessoUsuarioAtual({
+        id: user.id,
+        email: user.email,
+        user_metadata: user.user_metadata,
+      });
+    } catch {
+      acesso = null;
+    }
+
+    if (acesso && !acesso.ativo) {
+      await supabase.auth.signOut().catch(() => {});
+      limparRegistroInatividade();
+      throw redirect({ to: "/auth" });
+    }
+
+    if (acesso && !podeAcessarRota(acesso.role, location.pathname)) {
+      throw redirect({ to: "/painel" });
+    }
+
+    return { user, acesso };
   },
   component: AuthenticatedLayout,
 });

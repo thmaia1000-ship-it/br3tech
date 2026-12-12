@@ -1,6 +1,6 @@
 // BR3 Tech Progressive Web App Service Worker
 // Fully compliant with PWABuilder & Google Lighthouse standards
-const CACHE_NAME = "br3-tech-v5";
+const CACHE_NAME = "br3-tech-v16";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
