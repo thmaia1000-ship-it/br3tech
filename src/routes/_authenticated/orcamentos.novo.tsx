@@ -3,28 +3,38 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Calendar,
-  CalendarClock,
-  CheckCircle2,
-  FileSpreadsheet,
-  Hash,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  CircleDollarSign,
+  ClipboardList,
+  Clock,
+  CreditCard,
+  FileText,
+  Package,
+  Percent,
+  Plus,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
+  Truck,
   User,
   UserCheck,
+  Wallet,
+  Wrench,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 
 import { AppShell } from "@/components/AppShell";
-import { OrcamentoCondicoesSection } from "@/components/OrcamentoCondicoesSection";
-import { OrcamentoItensSecao } from "@/components/OrcamentoItensEditor";
-import { OrcamentoValoresSection } from "@/components/OrcamentoValoresSection";
+import {
+  OrcamentoLinhaEditorModal,
+  type ClienteOpcao,
+  type ModalCampoOrcamento,
+  type ResponsavelOpcao,
+} from "@/components/OrcamentoLinhaEditorModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { dataCurta, moeda } from "@/lib/br3";
 import {
@@ -39,6 +49,7 @@ import {
   gerarProximoNumeroOrcamento,
   hojeIsoLocal,
   obterOrcamentoEmitidoPorId,
+  obterStatusEfetivoOrcamento,
   somarDiasIsoLocal,
   type CondicoesComerciaisOrcamento,
   type ItemOrcamento,
@@ -66,31 +77,18 @@ export const Route = createFileRoute("/_authenticated/orcamentos/novo")({
       {
         name: "description",
         content:
-          "Criação de novo orçamento com geração automática de número único, datas e responsável pela emissão.",
+          "Criação de orçamento com seleção rápida de serviços, produtos, valores, pagamento, prazos e garantia.",
       },
       { property: "og:title", content: "Novo Orçamento — BR3 Tech" },
       {
         property: "og:description",
         content:
-          "Criação de novo orçamento com geração automática de número único, datas e responsável pela emissão.",
+          "Criação de orçamento com seleção rápida de serviços, produtos, valores, pagamento, prazos e garantia.",
       },
     ],
   }),
   component: NovoOrcamentoPage,
 });
-
-interface ResponsavelItem {
-  id: string;
-  nome: string;
-  email: string;
-}
-
-interface ClienteOrcamentoItem {
-  id: string;
-  nome: string;
-  telefone: string;
-  email: string;
-}
 
 const SUGESTOES_TITULO = [
   "Troca de tela / display frontal",
@@ -127,6 +125,107 @@ function calcularDiferencaDias(inicioIso: string, fimIso: string): number | null
   const d2 = new Date(p2[0]!, p2[1]! - 1, p2[2]!, 12, 0, 0);
   if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
   return Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+}
+
+interface SecaoAcordeaoProps {
+  titulo: string;
+  aberta: boolean;
+  onToggle: () => void;
+  resumoFechado?: string | undefined;
+  children: ReactNode;
+}
+
+function SecaoAcordeao({ titulo, aberta, onToggle, resumoFechado, children }: SecaoAcordeaoProps) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3 px-1">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-baseline gap-2 text-left"
+        >
+          <h2 className="text-xl font-bold tracking-tight text-foreground">{titulo}</h2>
+          {!aberta && resumoFechado && (
+            <span className="truncate text-xs font-normal text-muted-foreground">
+              {resumoFechado}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={aberta}
+          aria-label={aberta ? `Recolher ${titulo}` : `Expandir ${titulo}`}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-slate-900 shadow-sm transition-transform hover:scale-105 cursor-pointer"
+        >
+          {aberta ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        </button>
+      </div>
+
+      {aberta && <div className="space-y-1">{children}</div>}
+    </section>
+  );
+}
+
+interface LinhaCampoProps {
+  icone: ReactNode;
+  rotulo: string;
+  subtitulo?: string | undefined;
+  valorExibido?: string | undefined;
+  destaqueValor?: string | undefined;
+  obrigatorioFaltando?: boolean | undefined;
+  onClick: () => void;
+}
+
+function LinhaCampo({
+  icone,
+  rotulo,
+  subtitulo,
+  valorExibido,
+  destaqueValor,
+  obrigatorioFaltando = false,
+  onClick,
+}: LinhaCampoProps) {
+  const preenchido = Boolean(valorExibido);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`group flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+        obrigatorioFaltando
+          ? "bg-destructive/10 ring-1 ring-destructive/40 hover:bg-destructive/15"
+          : "hover:bg-secondary/50"
+      }`}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-primary">
+          {icone}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-foreground">{rotulo}</p>
+          {subtitulo && <p className="truncate text-[11px] text-muted-foreground">{subtitulo}</p>}
+        </div>
+      </div>
+
+      {preenchido ? (
+        <span className="flex max-w-[52%] shrink-0 items-center gap-1.5">
+          <span className={`truncate text-sm font-medium ${destaqueValor || "text-foreground"}`}>
+            {valorExibido}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform group-hover:scale-105"
+        >
+          <Plus className="h-4 w-4 stroke-[2.5]" />
+        </span>
+      )}
+    </button>
+  );
 }
 
 function NovoOrcamentoPage() {
@@ -206,6 +305,12 @@ function NovoOrcamentoPage() {
             meiosPagamento: [...CONDICOES_COMERCIAIS_PADRAO.meiosPagamento],
           },
   );
+
+  // Estado dos acordeões e modal ativo no layout em linhas
+  const [secaoIdentificacaoAberta, setSecaoIdentificacaoAberta] = useState(true);
+  const [secaoPedidoAberta, setSecaoPedidoAberta] = useState(true);
+  const [secaoDetalhesAberta, setSecaoDetalhesAberta] = useState(true);
+  const [modalAtivo, setModalAtivo] = useState<ModalCampoOrcamento>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
@@ -215,11 +320,6 @@ function NovoOrcamentoPage() {
   );
   const itensProdutos = useMemo(() => itens.filter((it) => it.tipo === "produto"), [itens]);
   const itensServicos = useMemo(() => itens.filter((it) => it.tipo === "servico"), [itens]);
-
-  function atualizarQuantidadeParcelas(parcelas: number) {
-    const clamped = Math.min(36, Math.max(1, Math.trunc(parcelas || 1)));
-    setValoresForm((atual) => ({ ...atual, quantidadeParcelas: clamped }));
-  }
 
   function atualizarProdutos(novosProdutos: ItemOrcamento[]) {
     setItens((atual) => {
@@ -241,7 +341,7 @@ function NovoOrcamentoPage() {
     });
   }
 
-  const { data: equipe = [] } = useQuery<ResponsavelItem[]>({
+  const { data: equipe = [] } = useQuery<ResponsavelOpcao[]>({
     queryKey: ["equipe-orcamentos"],
     queryFn: async () => {
       const { data, error: fetchError } = await supabase
@@ -261,7 +361,7 @@ function NovoOrcamentoPage() {
     },
   });
 
-  const { data: clientesCadastrados = [] } = useQuery<ClienteOrcamentoItem[]>({
+  const { data: clientesCadastrados = [] } = useQuery<ClienteOpcao[]>({
     queryKey: ["clientes-orcamentos"],
     queryFn: async () => {
       const { data, error: fetchError } = await supabase
@@ -292,8 +392,8 @@ function NovoOrcamentoPage() {
     }
   }
 
-  const opcoesResponsaveis = useMemo<ResponsavelItem[]>(() => {
-    const mapa = new Map<string, ResponsavelItem>();
+  const opcoesResponsaveis = useMemo<ResponsavelOpcao[]>(() => {
+    const mapa = new Map<string, ResponsavelOpcao>();
     for (const pessoa of equipe) {
       mapa.set(pessoa.id, pessoa);
     }
@@ -307,7 +407,6 @@ function NovoOrcamentoPage() {
     return Array.from(mapa.values());
   }, [equipe, acesso]);
 
-  // Mantém responsável selecionado por padrão com o usuário autenticado
   useEffect(() => {
     if (!responsavelId && opcoesResponsaveis.length > 0) {
       const preferido =
@@ -318,7 +417,6 @@ function NovoOrcamentoPage() {
     }
   }, [responsavelId, opcoesResponsaveis, acesso?.userId]);
 
-  // Atualiza número automático caso outro orçamento seja emitido em outra aba enquanto o formulário está aberto
   useEffect(() => {
     if (orcamentoEdicao) return;
     const atualizarNumero = () => {
@@ -398,7 +496,26 @@ function NovoOrcamentoPage() {
     });
 
     if (!parsed.success) {
-      setErro(parsed.error.issues[0]?.message ?? "Verifique os campos obrigatórios.");
+      const primeiraIssue = parsed.error.issues[0];
+      setErro(primeiraIssue?.message ?? "Verifique os campos obrigatórios.");
+      const campoErro = primeiraIssue?.path?.[0];
+      if (campoErro === "titulo") {
+        setSecaoIdentificacaoAberta(true);
+        setModalAtivo("titulo");
+      } else if (campoErro === "dataValidade" || campoErro === "dataEmissao") {
+        setSecaoIdentificacaoAberta(true);
+        setModalAtivo("datas");
+      } else if (campoErro === "responsavelNome") {
+        setSecaoIdentificacaoAberta(true);
+        setModalAtivo("responsavel");
+      }
+      return;
+    }
+
+    if (condicoesComerciais.meiosPagamento.length === 0) {
+      setErro("Selecione pelo menos um meio de pagamento aceito em Detalhes.");
+      setSecaoDetalhesAberta(true);
+      setModalAtivo("meios_pagamento");
       return;
     }
 
@@ -448,6 +565,48 @@ function NovoOrcamentoPage() {
     }
   }
 
+  const statusAtual = orcamentoEdicao ? obterStatusEfetivoOrcamento(orcamentoEdicao) : "rascunho";
+
+  const meiosResumo =
+    condicoesComerciais.meiosPagamento.length > 0
+      ? condicoesComerciais.meiosPagamento.map((m) => MEIOS_PAGAMENTO_LABELS[m]).join(" · ")
+      : undefined;
+
+  const prazosResumo = [
+    condicoesComerciais.prazoEntrega ? `Entrega: ${condicoesComerciais.prazoEntrega}` : "",
+    condicoesComerciais.prazoExecucaoServico
+      ? `Exec.: ${condicoesComerciais.prazoExecucaoServico}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const pagamentoResumo = [
+    condicoesComerciais.formaPagamento,
+    resumoValores.quantidadeParcelas > 1 ? `${resumoValores.quantidadeParcelas}x` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const entradaParcelaResumo =
+    resumoValores.valorEntrada > 0 || resumoValores.quantidadeParcelas > 1
+      ? `${resumoValores.valorEntrada > 0 ? `Ent. ${moeda(resumoValores.valorEntrada)} · ` : ""}${
+          resumoValores.saldoRestante <= 0
+            ? "Quitado"
+            : `${resumoValores.quantidadeParcelas}x de ${moeda(resumoValores.valorParcela)}`
+        }`
+      : undefined;
+
+  const obsTermosResumo =
+    observacoes.trim() || condicoesComerciais.termosComerciais.trim()
+      ? [
+          observacoes.trim() ? "Obs. preenchidas" : "",
+          condicoesComerciais.termosComerciais.trim() ? "Termos incluídos" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
+
   return (
     <AppShell
       title={orcamentoEdicao ? `Editar ${orcamentoEdicao.numero}` : "Novo Orçamento"}
@@ -461,295 +620,238 @@ function NovoOrcamentoPage() {
         </Button>
       }
     >
-      <form
-        onSubmit={salvarFormulario}
-        className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
-      >
-        <div className="space-y-6">
-          {/* Seção Principal: Identificação */}
-          <section className="rounded-2xl border border-border/70 bg-card/85 p-5 shadow-sm backdrop-blur-xl sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 pb-4">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-primary/30 bg-primary/10 text-primary">
-                  <FileSpreadsheet className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-foreground">Identificação</h2>
-                  <p className="text-xs text-muted-foreground">
-                    Defina a numeração automática, o título, o prazo de validade e o responsável
-                    pela emissão.
-                  </p>
-                </div>
-              </div>
-
-              <Badge variant="outline" className={roleInfo.badgeClass}>
-                <ShieldCheck className="mr-1 h-3 w-3" />
-                {roleInfo.label}
-              </Badge>
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
-              {/* Número do orçamento gerado automaticamente e sem duplicidade */}
-              <div className="grid gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="numero-orcamento" className="flex items-center gap-1.5">
-                    <Hash className="h-3.5 w-3.5 text-primary" />
-                    <span>Número do orçamento</span>
-                  </Label>
-                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
-                    Automático · Único
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="numero-orcamento"
-                    value={numero}
-                    readOnly
-                    aria-readonly="true"
-                    className="bg-secondary/50 font-mono font-bold text-primary"
-                  />
-                  {!orcamentoEdicao && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={regenerarNumeroUnico}
-                      title="Verificar próximo número disponível"
-                      aria-label="Verificar próximo número disponível"
-                      className="shrink-0"
-                    >
-                      <RefreshCw className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Sequência gerada automaticamente e validada no salvamento para impedir
-                  duplicidade.
-                </p>
-              </div>
-
-              {/* Responsável pela emissão */}
-              <div className="grid gap-1.5">
-                <Label htmlFor="responsavel-emissao" className="flex items-center gap-1.5">
-                  <UserCheck className="h-3.5 w-3.5 text-primary" />
-                  <span>Responsável pela emissão</span>
-                </Label>
-                <select
-                  id="responsavel-emissao"
-                  value={responsavelId}
-                  onChange={(e) => setResponsavelId(e.target.value)}
-                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+      <form onSubmit={salvarFormulario} className="mx-auto w-full max-w-2xl">
+        <div className="space-y-6 rounded-2xl border border-border/70 bg-card/90 p-5 shadow-xl backdrop-blur-xl sm:p-7">
+          {/* Cabeçalho compacto com número automático, status e nível de acesso */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-lg border border-primary/35 bg-primary/10 px-2.5 py-1 font-mono text-xs font-bold text-primary">
+                {numero}
+              </span>
+              {!orcamentoEdicao && (
+                <button
+                  type="button"
+                  onClick={regenerarNumeroUnico}
+                  title="Verificar próximo número disponível"
+                  aria-label="Verificar próximo número disponível"
+                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                 >
-                  {opcoesResponsaveis.map((pessoa) => (
-                    <option key={pessoa.id} value={pessoa.id}>
-                      {pessoa.nome}
-                      {pessoa.id === acesso?.userId ? " (Você)" : ""}
-                    </option>
-                  ))}
-                  <option value="__outro__">— Informar outro responsável —</option>
-                </select>
-
-                {responsavelId === "__outro__" && (
-                  <Input
-                    id="responsavel-custom"
-                    placeholder="Nome completo do responsável"
-                    value={responsavelCustom}
-                    onChange={(e) => setResponsavelCustom(e.target.value)}
-                    maxLength={120}
-                    className="mt-1"
-                  />
-                )}
-                <p className="text-[11px] text-muted-foreground">
-                  Colaborador registrado como emitente oficial deste orçamento.
-                </p>
-              </div>
-
-              {/* Título do orçamento */}
-              <div className="grid gap-1.5 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="titulo-orcamento">Título do orçamento *</Label>
-                  <span className="text-[11px] text-muted-foreground">
-                    {titulo.trim().length}/140
-                  </span>
-                </div>
-                <Input
-                  id="titulo-orcamento"
-                  placeholder="Ex.: Troca de tela iPhone 13 Pro / Manutenção preventiva notebook"
-                  value={titulo}
-                  onChange={(e) => setTitulo(e.target.value)}
-                  maxLength={140}
-                  required
-                />
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                    <Sparkles className="h-3 w-3 text-primary" />
-                    Sugestões:
-                  </span>
-                  {SUGESTOES_TITULO.map((sugestao) => (
-                    <button
-                      key={sugestao}
-                      type="button"
-                      onClick={() => setTitulo(sugestao)}
-                      className="rounded-full border border-border/70 bg-secondary/40 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-                    >
-                      {sugestao}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Cliente do orçamento */}
-              <div className="grid gap-3 rounded-xl border border-border/60 bg-secondary/20 p-3.5 sm:col-span-2 sm:grid-cols-3">
-                <div className="grid gap-1.5 sm:col-span-3">
-                  <Label htmlFor="cliente-cadastro" className="flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5 text-primary" />
-                    <span>Cliente (cadastrado ou avulso)</span>
-                  </Label>
-                  <select
-                    id="cliente-cadastro"
-                    value={clienteId}
-                    onChange={(e) => aoSelecionarClienteCadastrado(e.target.value)}
-                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-                  >
-                    <option value="">— Informar cliente manualmente / avulso —</option>
-                    {clientesCadastrados.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nome}
-                        {c.telefone ? ` · ${c.telefone}` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid gap-1">
-                  <Label htmlFor="cliente-nome" className="text-xs">
-                    Nome do cliente
-                  </Label>
-                  <Input
-                    id="cliente-nome"
-                    value={clienteNome}
-                    onChange={(e) => setClienteNome(e.target.value)}
-                    placeholder="Nome completo ou empresa"
-                    maxLength={120}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <Label htmlFor="cliente-telefone" className="text-xs">
-                    WhatsApp / Telefone
-                  </Label>
-                  <Input
-                    id="cliente-telefone"
-                    value={clienteTelefone}
-                    onChange={(e) => setClienteTelefone(e.target.value)}
-                    placeholder="(00) 00000-0000"
-                    maxLength={30}
-                  />
-                </div>
-                <div className="grid gap-1">
-                  <Label htmlFor="cliente-email" className="text-xs">
-                    E-mail
-                  </Label>
-                  <Input
-                    id="cliente-email"
-                    type="email"
-                    value={clienteEmail}
-                    onChange={(e) => setClienteEmail(e.target.value)}
-                    placeholder="cliente@email.com"
-                    maxLength={140}
-                  />
-                </div>
-              </div>
-
-              {/* Data de emissão */}
-              <div className="grid gap-1.5">
-                <Label htmlFor="data-emissao" className="flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 text-primary" />
-                  <span>Data de emissão *</span>
-                </Label>
-                <Input
-                  id="data-emissao"
-                  type="date"
-                  value={dataEmissao}
-                  onChange={(e) => aoAlterarDataEmissao(e.target.value)}
-                  required
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Preenchida automaticamente com a data de hoje ({dataCurta(dataHoje)}).
-                </p>
-              </div>
-
-              {/* Data de validade */}
-              <div className="grid gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="data-validade" className="flex items-center gap-1.5">
-                    <CalendarClock className="h-3.5 w-3.5 text-primary" />
-                    <span>Data de validade *</span>
-                  </Label>
-                  {diasValidade !== null && diasValidade >= 0 && (
-                    <span className="text-[11px] font-semibold text-primary">
-                      {diasValidade === 0
-                        ? "Válido somente hoje"
-                        : `${diasValidade} ${diasValidade === 1 ? "dia" : "dias"}`}
-                    </span>
-                  )}
-                </div>
-                <Input
-                  id="data-validade"
-                  type="date"
-                  min={dataEmissao}
-                  value={dataValidade}
-                  onChange={(e) => setDataValidade(e.target.value)}
-                  required
-                />
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <span className="text-[11px] text-muted-foreground">Prazo rápido:</span>
-                  {ATALHOS_VALIDADE_DIAS.map((dias) => {
-                    const ativo = diasValidade === dias;
-                    return (
-                      <button
-                        key={dias}
-                        type="button"
-                        onClick={() => setDataValidade(somarDiasIsoLocal(dataEmissao, dias))}
-                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                          ativo
-                            ? "bg-primary text-primary-foreground"
-                            : "border border-border/70 bg-secondary/40 text-muted-foreground hover:text-foreground"
-                        }`}
-                      >
-                        +{dias} dias
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${STATUS_ORCAMENTO_EMITIDO_CLASS[statusAtual]}`}
+              >
+                {STATUS_ORCAMENTO_EMITIDO_LABEL[statusAtual]}
+              </span>
             </div>
-          </section>
 
-          {/* Seção 2: Produtos */}
-          <OrcamentoItensSecao tipo="produto" itens={itensProdutos} onChange={atualizarProdutos} />
+            <Badge variant="outline" className={roleInfo.badgeClass}>
+              <ShieldCheck className="mr-1 h-3 w-3" />
+              {roleInfo.label}
+            </Badge>
+          </div>
 
-          {/* Seção 3: Serviços */}
-          <OrcamentoItensSecao tipo="servico" itens={itensServicos} onChange={atualizarServicos} />
+          {/* Seção 1: Identificação */}
+          <SecaoAcordeao
+            titulo="Identificação"
+            aberta={secaoIdentificacaoAberta}
+            onToggle={() => setSecaoIdentificacaoAberta((a) => !a)}
+            resumoFechado={titulo.trim() || clienteNome.trim() || numero}
+          >
+            <LinhaCampo
+              icone={<FileText className="h-5 w-5" />}
+              rotulo="Título do orçamento *"
+              valorExibido={titulo.trim() || undefined}
+              obrigatorioFaltando={Boolean(erro) && titulo.trim().length < 3}
+              onClick={() => setModalAtivo("titulo")}
+            />
+            <LinhaCampo
+              icone={<User className="h-5 w-5" />}
+              rotulo="Cliente"
+              subtitulo={clienteTelefone.trim() || clienteEmail.trim() || undefined}
+              valorExibido={clienteNome.trim() || undefined}
+              onClick={() => setModalAtivo("cliente")}
+            />
+            <LinhaCampo
+              icone={<Calendar className="h-5 w-5" />}
+              rotulo="Emissão e validade"
+              valorExibido={`${dataCurta(dataEmissao)} · Val. ${dataCurta(dataValidade)}`}
+              onClick={() => setModalAtivo("datas")}
+            />
+            <LinhaCampo
+              icone={<UserCheck className="h-5 w-5" />}
+              rotulo="Responsável"
+              valorExibido={responsavelSelecionado.nome || undefined}
+              onClick={() => setModalAtivo("responsavel")}
+            />
+          </SecaoAcordeao>
 
-          {/* Seção 4: Valores do orçamento */}
-          <OrcamentoValoresSection
-            valores={valoresForm}
-            resumo={resumoValores}
-            onChange={setValoresForm}
-          />
+          {/* Seção 2: Pedido (espelhando diretamente a hierarquia limpa da referência) */}
+          <SecaoAcordeao
+            titulo="Pedido"
+            aberta={secaoPedidoAberta}
+            onToggle={() => setSecaoPedidoAberta((a) => !a)}
+            resumoFechado={moeda(resumoValores.valorTotalFinal)}
+          >
+            <LinhaCampo
+              icone={<ClipboardList className="h-5 w-5" />}
+              rotulo="Serviços"
+              subtitulo={
+                itensServicos.length > 0
+                  ? `${itensServicos.length} ${itensServicos.length === 1 ? "serviço" : "serviços"}`
+                  : undefined
+              }
+              valorExibido={
+                itensServicos.length > 0 ? moeda(resumoValores.subtotalServicos) : undefined
+              }
+              onClick={() => setModalAtivo("servicos")}
+            />
 
-          {/* Seção 5: Condições Comerciais, Prazos e Garantias */}
-          <OrcamentoCondicoesSection
-            condicoes={condicoesComerciais}
-            quantidadeParcelas={resumoValores.quantidadeParcelas}
-            valorParcela={resumoValores.valorParcela}
-            saldoRestante={resumoValores.saldoRestante}
-            valorInstalacao={resumoValores.valorInstalacao}
-            observacoes={observacoes}
-            onChangeCondicoes={setCondicoesComerciais}
-            onChangeQuantidadeParcelas={atualizarQuantidadeParcelas}
-            onChangeObservacoes={setObservacoes}
-          />
+            <LinhaCampo
+              icone={<Package className="h-5 w-5" />}
+              rotulo="Produtos"
+              subtitulo={
+                itensProdutos.length > 0
+                  ? `${itensProdutos.length} ${itensProdutos.length === 1 ? "produto" : "produtos"}`
+                  : undefined
+              }
+              valorExibido={
+                itensProdutos.length > 0 ? moeda(resumoValores.subtotalProdutos) : undefined
+              }
+              onClick={() => setModalAtivo("produtos")}
+            />
+
+            <LinhaCampo
+              icone={<Percent className="h-5 w-5" />}
+              rotulo="Desconto"
+              subtitulo={
+                valoresForm.descontoGeralTipo === "percentual" && valoresForm.descontoGeralValor > 0
+                  ? `${valoresForm.descontoGeralValor}% geral`
+                  : undefined
+              }
+              valorExibido={
+                resumoValores.totalDescontos > 0
+                  ? `− ${moeda(resumoValores.totalDescontos)}`
+                  : undefined
+              }
+              destaqueValor="text-amber-300"
+              onClick={() => setModalAtivo("desconto")}
+            />
+
+            <LinhaCampo
+              icone={<Truck className="h-5 w-5" />}
+              rotulo="Taxa de entrega"
+              valorExibido={
+                resumoValores.freteDeslocamento > 0
+                  ? moeda(resumoValores.freteDeslocamento)
+                  : undefined
+              }
+              onClick={() => setModalAtivo("frete")}
+            />
+
+            <LinhaCampo
+              icone={<Wrench className="h-5 w-5" />}
+              rotulo="Instalação"
+              valorExibido={
+                resumoValores.valorInstalacao > 0 ? moeda(resumoValores.valorInstalacao) : undefined
+              }
+              onClick={() => setModalAtivo("instalacao")}
+            />
+
+            <LinhaCampo
+              icone={<CircleDollarSign className="h-5 w-5" />}
+              rotulo="Outras taxas"
+              valorExibido={
+                resumoValores.taxasAdicionais > 0 ? moeda(resumoValores.taxasAdicionais) : undefined
+              }
+              onClick={() => setModalAtivo("taxas")}
+            />
+
+            <LinhaCampo
+              icone={<Wallet className="h-5 w-5" />}
+              rotulo="Entrada e parcelas"
+              valorExibido={entradaParcelaResumo}
+              onClick={() => setModalAtivo("entrada_parcelas")}
+            />
+
+            {/* Barra de Total destacada igual à referência */}
+            <div className="mt-2 rounded-xl border border-border/60 bg-secondary/75 px-4 py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-foreground">Total</span>
+                <span className="font-mono text-base font-extrabold text-foreground">
+                  {moeda(resumoValores.valorTotalFinal)}
+                </span>
+              </div>
+              {(resumoValores.valorEntrada > 0 ||
+                resumoValores.quantidadeParcelas > 1 ||
+                resumoValores.totalDescontos > 0) && (
+                <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/40 pt-1.5 text-[11px] text-muted-foreground">
+                  <span>
+                    Saldo:{" "}
+                    <strong className="font-mono text-foreground">
+                      {moeda(resumoValores.saldoRestante)}
+                    </strong>
+                  </span>
+                  <span>
+                    {resumoValores.saldoRestante <= 0
+                      ? "Quitado na entrada"
+                      : `${resumoValores.quantidadeParcelas}x de ${moeda(resumoValores.valorParcela)}`}
+                  </span>
+                </div>
+              )}
+            </div>
+          </SecaoAcordeao>
+
+          {/* Seção 3: Detalhes */}
+          <SecaoAcordeao
+            titulo="Detalhes"
+            aberta={secaoDetalhesAberta}
+            onToggle={() => setSecaoDetalhesAberta((a) => !a)}
+            resumoFechado={condicoesComerciais.formaPagamento}
+          >
+            <LinhaCampo
+              icone={<CreditCard className="h-5 w-5" />}
+              rotulo="Condições de pagamento"
+              valorExibido={pagamentoResumo || undefined}
+              onClick={() => setModalAtivo("condicoes_pagamento")}
+            />
+
+            <LinhaCampo
+              icone={<CircleDollarSign className="h-5 w-5" />}
+              rotulo="Meios de pagamento"
+              valorExibido={meiosResumo}
+              onClick={() => setModalAtivo("meios_pagamento")}
+            />
+
+            <LinhaCampo
+              icone={<Clock className="h-5 w-5" />}
+              rotulo="Prazos de entrega e serviço"
+              valorExibido={prazosResumo || undefined}
+              onClick={() => setModalAtivo("prazos")}
+            />
+
+            <LinhaCampo
+              icone={<ShieldCheck className="h-5 w-5" />}
+              rotulo="Garantia"
+              valorExibido={condicoesComerciais.garantiaProdutosServicos.trim() || undefined}
+              onClick={() => setModalAtivo("garantia")}
+            />
+
+            <LinhaCampo
+              icone={<Wrench className="h-5 w-5" />}
+              rotulo="Condições de instalação"
+              valorExibido={condicoesComerciais.condicoesInstalacao.trim() || undefined}
+              onClick={() => setModalAtivo("condicoes_instalacao")}
+            />
+
+            <LinhaCampo
+              icone={<FileText className="h-5 w-5" />}
+              rotulo="Observações e termos comerciais"
+              valorExibido={obsTermosResumo}
+              onClick={() => setModalAtivo("observacoes_termos")}
+            />
+          </SecaoAcordeao>
 
           {erro && (
             <div
@@ -760,213 +862,66 @@ function NovoOrcamentoPage() {
             </div>
           )}
 
-          {/* Barra de ações responsiva */}
-          <div className="flex flex-col-reverse gap-2.5 rounded-2xl border border-border/70 bg-card/85 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-xs text-muted-foreground">
-              Total final ({itens.length} {itens.length === 1 ? "item" : "itens"}):{" "}
-              <span className="font-mono text-sm font-extrabold text-primary">
-                {moeda(resumoValores.valorTotalFinal)}
-              </span>
-              {resumoValores.saldoRestante > 0 && resumoValores.quantidadeParcelas > 1 && (
-                <span className="ml-2 text-muted-foreground">
-                  · {resumoValores.quantidadeParcelas}x de {moeda(resumoValores.valorParcela)}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
-              <Button asChild type="button" variant="outline" className="w-full sm:w-auto">
-                <Link to="/orcamentos">Cancelar</Link>
-              </Button>
-              <Button
-                type="submit"
-                disabled={salvando}
-                className="w-full gap-2 font-semibold shadow-sm sm:w-auto"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                <span>
-                  {salvando
-                    ? "Salvando..."
-                    : orcamentoEdicao
-                      ? "Salvar Alterações"
-                      : "Salvar Orçamento"}
-                </span>
-              </Button>
-            </div>
-          </div>
+          {/* Botão principal inferior em largura total igual ao layout de referência */}
+          <Button
+            type="submit"
+            disabled={salvando}
+            className="h-12 w-full rounded-xl text-sm font-bold shadow-lg"
+          >
+            {salvando
+              ? "Salvando orçamento..."
+              : orcamentoEdicao
+                ? "Salvar alterações"
+                : "Salvar orçamento"}
+          </Button>
         </div>
-
-        {/* Cartão lateral / inferior de conferência */}
-        <aside className="rounded-2xl border border-border/70 bg-card/80 p-5 shadow-sm backdrop-blur-xl lg:sticky lg:top-20">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-            Resumo do Orçamento
-          </p>
-
-          <div className="mt-3 space-y-3 rounded-xl border border-border/60 bg-secondary/35 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-sm font-bold text-primary">{numero}</span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  orcamentoEdicao
-                    ? STATUS_ORCAMENTO_EMITIDO_CLASS[orcamentoEdicao.status]
-                    : "bg-secondary text-secondary-foreground"
-                }`}
-              >
-                {orcamentoEdicao
-                  ? STATUS_ORCAMENTO_EMITIDO_LABEL[orcamentoEdicao.status]
-                  : "Rascunho"}
-              </span>
-            </div>
-
-            <div>
-              <p className="text-[11px] text-muted-foreground">Título</p>
-              <p className="mt-0.5 break-words text-sm font-semibold text-foreground">
-                {titulo.trim() || "Aguardando título do orçamento..."}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 border-t border-border/50 pt-3 text-xs">
-              <div>
-                <p className="text-[11px] text-muted-foreground">Emissão</p>
-                <p className="font-medium text-foreground">{dataCurta(dataEmissao)}</p>
-              </div>
-              <div>
-                <p className="text-[11px] text-muted-foreground">Validade</p>
-                <p className="font-medium text-foreground">{dataCurta(dataValidade)}</p>
-              </div>
-            </div>
-
-            <div className="border-t border-border/50 pt-3 text-xs">
-              <p className="text-[11px] text-muted-foreground">Cliente</p>
-              <p className="mt-0.5 truncate font-medium text-foreground">
-                {clienteNome.trim() || "Cliente não informado"}
-              </p>
-              {clienteTelefone.trim() && (
-                <p className="truncate text-[11px] text-muted-foreground">{clienteTelefone}</p>
-              )}
-            </div>
-
-            <div className="border-t border-border/50 pt-3 text-xs">
-              <p className="text-[11px] text-muted-foreground">Responsável pela emissão</p>
-              <p className="mt-0.5 truncate font-medium text-foreground">
-                {responsavelSelecionado.nome || "Não informado"}
-              </p>
-            </div>
-
-            <div className="space-y-1.5 border-t border-border/50 pt-3 text-xs">
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Subtotal produtos ({itensProdutos.length})</span>
-                <span>{moeda(resumoValores.subtotalProdutos)}</span>
-              </div>
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Subtotal serviços ({itensServicos.length})</span>
-                <span>{moeda(resumoValores.subtotalServicos)}</span>
-              </div>
-              {resumoValores.descontosIndividuais > 0 && (
-                <div className="flex items-center justify-between text-amber-300">
-                  <span>Descontos individuais</span>
-                  <span>− {moeda(resumoValores.descontosIndividuais)}</span>
-                </div>
-              )}
-              {resumoValores.descontoGeralAplicado > 0 && (
-                <div className="flex items-center justify-between text-amber-300">
-                  <span>
-                    Desconto geral
-                    {valoresForm.descontoGeralTipo === "percentual"
-                      ? ` (${valoresForm.descontoGeralValor}%)`
-                      : ""}
-                  </span>
-                  <span>− {moeda(resumoValores.descontoGeralAplicado)}</span>
-                </div>
-              )}
-              {resumoValores.taxasAdicionais > 0 && (
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>Taxas adicionais</span>
-                  <span>+ {moeda(resumoValores.taxasAdicionais)}</span>
-                </div>
-              )}
-              {resumoValores.freteDeslocamento > 0 && (
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>Frete / deslocamento</span>
-                  <span>+ {moeda(resumoValores.freteDeslocamento)}</span>
-                </div>
-              )}
-              {resumoValores.valorInstalacao > 0 && (
-                <div className="flex items-center justify-between text-muted-foreground">
-                  <span>Instalação</span>
-                  <span>+ {moeda(resumoValores.valorInstalacao)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between border-t border-border/50 pt-2 text-sm font-extrabold text-foreground">
-                <span>Valor total final</span>
-                <span className="font-mono text-primary">
-                  {moeda(resumoValores.valorTotalFinal)}
-                </span>
-              </div>
-              {resumoValores.valorEntrada > 0 && (
-                <div className="flex items-center justify-between text-emerald-300">
-                  <span>Valor de entrada</span>
-                  <span>− {moeda(resumoValores.valorEntrada)}</span>
-                </div>
-              )}
-              <div className="flex items-center justify-between font-semibold text-foreground">
-                <span>Saldo restante</span>
-                <span className="font-mono">{moeda(resumoValores.saldoRestante)}</span>
-              </div>
-              <div className="flex items-center justify-between text-muted-foreground">
-                <span>Parcelamento</span>
-                <span className="font-mono text-foreground">
-                  {resumoValores.saldoRestante <= 0
-                    ? "Quitado na entrada"
-                    : `${resumoValores.quantidadeParcelas}x de ${moeda(resumoValores.valorParcela)}`}
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 border-t border-border/50 pt-3 text-xs">
-              <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                <span className="shrink-0">Pagamento</span>
-                <span className="truncate font-medium text-foreground">
-                  {condicoesComerciais.formaPagamento.trim() || "Não definido"}
-                </span>
-              </div>
-              <div className="flex items-start justify-between gap-2 text-muted-foreground">
-                <span className="shrink-0">Via</span>
-                <span className="text-right font-medium text-foreground">
-                  {condicoesComerciais.meiosPagamento.length > 0
-                    ? condicoesComerciais.meiosPagamento
-                        .map((m) => MEIOS_PAGAMENTO_LABELS[m])
-                        .join(" · ")
-                    : "Nenhum selecionado"}
-                </span>
-              </div>
-              {condicoesComerciais.prazoEntrega.trim() && (
-                <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                  <span className="shrink-0">Entrega</span>
-                  <span className="truncate text-foreground">
-                    {condicoesComerciais.prazoEntrega}
-                  </span>
-                </div>
-              )}
-              {condicoesComerciais.prazoExecucaoServico.trim() && (
-                <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                  <span className="shrink-0">Execução</span>
-                  <span className="truncate text-foreground">
-                    {condicoesComerciais.prazoExecucaoServico}
-                  </span>
-                </div>
-              )}
-              {condicoesComerciais.garantiaProdutosServicos.trim() && (
-                <div className="space-y-0.5 pt-0.5 text-muted-foreground">
-                  <p className="text-[11px]">Garantia</p>
-                  <p className="line-clamp-2 text-[11px] text-foreground">
-                    {condicoesComerciais.garantiaProdutosServicos}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </aside>
       </form>
+
+      {/* Modais focados de edição para cada linha */}
+      <OrcamentoLinhaEditorModal
+        modalAtivo={modalAtivo}
+        onFechar={() => setModalAtivo(null)}
+        emEdicao={Boolean(orcamentoEdicao)}
+        numero={numero}
+        onRegenerarNumero={regenerarNumeroUnico}
+        titulo={titulo}
+        onChangeTitulo={setTitulo}
+        sugestoesTitulo={SUGESTOES_TITULO}
+        clienteId={clienteId}
+        clienteNome={clienteNome}
+        clienteTelefone={clienteTelefone}
+        clienteEmail={clienteEmail}
+        clientesCadastrados={clientesCadastrados}
+        onSelecionarClienteCadastrado={aoSelecionarClienteCadastrado}
+        onChangeClienteNome={setClienteNome}
+        onChangeClienteTelefone={setClienteTelefone}
+        onChangeClienteEmail={setClienteEmail}
+        dataEmissao={dataEmissao}
+        dataValidade={dataValidade}
+        dataHoje={dataHoje}
+        diasValidade={diasValidade}
+        atalhosValidadeDias={ATALHOS_VALIDADE_DIAS}
+        onChangeDataEmissao={aoAlterarDataEmissao}
+        onChangeDataValidade={setDataValidade}
+        onAplicarValidadeDias={(dias) => setDataValidade(somarDiasIsoLocal(dataEmissao, dias))}
+        responsavelId={responsavelId}
+        responsavelCustom={responsavelCustom}
+        opcoesResponsaveis={opcoesResponsaveis}
+        usuarioAtualId={acesso?.userId}
+        onChangeResponsavelId={setResponsavelId}
+        onChangeResponsavelCustom={setResponsavelCustom}
+        itensProdutos={itensProdutos}
+        itensServicos={itensServicos}
+        onChangeProdutos={atualizarProdutos}
+        onChangeServicos={atualizarServicos}
+        valoresForm={valoresForm}
+        resumoValores={resumoValores}
+        onChangeValoresForm={setValoresForm}
+        condicoes={condicoesComerciais}
+        onChangeCondicoes={setCondicoesComerciais}
+        observacoes={observacoes}
+        onChangeObservacoes={setObservacoes}
+      />
     </AppShell>
   );
 }

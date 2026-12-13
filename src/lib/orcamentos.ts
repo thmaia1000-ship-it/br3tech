@@ -68,6 +68,8 @@ export interface ItemOrcamento {
   valorUnitario: number;
   desconto: number;
   valorTotal: number;
+  custoUnitario?: number | null | undefined;
+  fotoUrl?: string | null | undefined;
   pecaId?: string | null;
   estoqueDisponivel?: number | null;
 }
@@ -240,6 +242,74 @@ export const SERVICOS_PADRAO_CATALOGO: ReadonlyArray<{
 
 const STORAGE_ORCAMENTOS_KEY = "br3_orcamentos_emitidos_v1";
 const STORAGE_SEQUENCIA_KEY = "br3_orcamentos_seq_v1";
+const STORAGE_SERVICOS_CATALOGO_KEY = "br3_catalogo_servicos_v1";
+
+export interface ServicoCatalogoCustom {
+  id: string;
+  codigo: string;
+  nome: string;
+  descricao: string;
+  unidade: string;
+  valorUnitario: number;
+  custoUnitario: number | null;
+  fotoUrl: string | null;
+}
+
+export function listarCatalogoServicosCustom(): ServicoCatalogoCustom[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_SERVICOS_CATALOGO_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((it) => it && typeof it.nome === "string" && it.nome.trim().length >= 2)
+      .map((it) => ({
+        id: typeof it.id === "string" && it.id ? it.id : gerarIdUnico(),
+        codigo: typeof it.codigo === "string" ? it.codigo.trim() : "",
+        nome: String(it.nome).trim().slice(0, 140),
+        descricao: typeof it.descricao === "string" ? it.descricao.trim().slice(0, 600) : "",
+        unidade: typeof it.unidade === "string" && it.unidade.trim() ? it.unidade.trim() : "SERV",
+        valorUnitario: arredondarMoeda(Math.max(0, Number(it.valorUnitario ?? 0))),
+        custoUnitario:
+          typeof it.custoUnitario === "number" && Number.isFinite(it.custoUnitario)
+            ? arredondarMoeda(Math.max(0, it.custoUnitario))
+            : null,
+        fotoUrl: typeof it.fotoUrl === "string" && it.fotoUrl ? it.fotoUrl : null,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function adicionarServicoCatalogoCustom(
+  entrada: Omit<ServicoCatalogoCustom, "id">,
+): ServicoCatalogoCustom {
+  const existentes = listarCatalogoServicosCustom();
+  const novo: ServicoCatalogoCustom = {
+    id: gerarIdUnico(),
+    codigo: entrada.codigo.trim().slice(0, 40),
+    nome: entrada.nome.trim().slice(0, 140),
+    descricao: entrada.descricao.trim().slice(0, 600),
+    unidade: (entrada.unidade.trim() || "SERV").slice(0, 16),
+    valorUnitario: arredondarMoeda(Math.max(0, Number(entrada.valorUnitario || 0))),
+    custoUnitario:
+      typeof entrada.custoUnitario === "number" && Number.isFinite(entrada.custoUnitario)
+        ? arredondarMoeda(Math.max(0, entrada.custoUnitario))
+        : null,
+    fotoUrl: entrada.fotoUrl || null,
+  };
+
+  const semDuplicado = existentes.filter(
+    (s) => s.nome.trim().toLowerCase() !== novo.nome.toLowerCase(),
+  );
+  const lista = [novo, ...semDuplicado];
+  if (typeof window !== "undefined") {
+    localStorage.setItem(STORAGE_SERVICOS_CATALOGO_KEY, JSON.stringify(lista));
+    window.dispatchEvent(new CustomEvent("br3_servicos_catalogo_atualizados"));
+  }
+  return novo;
+}
 
 export function arredondarMoeda(valor: number): number {
   const n = Number(valor);
@@ -546,6 +616,8 @@ export function criarItemVazio(
     valorUnitario: 0,
     desconto: 0,
     valorTotal: 0,
+    custoUnitario: null,
+    fotoUrl: null,
     pecaId: null,
     estoqueDisponivel: null,
   };
@@ -630,6 +702,11 @@ function normalizarOrcamentoLido(raw: Partial<OrcamentoEmitido>): OrcamentoEmiti
           valorUnitario: Number(it?.valorUnitario ?? 0),
           desconto: calc.descontoAplicado,
           valorTotal: calc.valorTotal,
+          custoUnitario:
+            typeof it?.custoUnitario === "number" && Number.isFinite(it.custoUnitario)
+              ? arredondarMoeda(Math.max(0, it.custoUnitario))
+              : null,
+          fotoUrl: typeof it?.fotoUrl === "string" && it.fotoUrl ? it.fotoUrl : null,
           pecaId: it?.pecaId ?? null,
           estoqueDisponivel:
             typeof it?.estoqueDisponivel === "number" ? it.estoqueDisponivel : null,
@@ -841,6 +918,12 @@ function validarESanitizarDadosOrcamento(dados: CriarOrcamentoIdentificacaoInput
     }
 
     const calc = calcularValoresItem(qtd, unit, desc);
+    const custoRaw =
+      typeof item.custoUnitario === "number" && Number.isFinite(item.custoUnitario)
+        ? arredondarMoeda(Math.max(0, item.custoUnitario))
+        : null;
+    const fotoLimpa =
+      typeof item.fotoUrl === "string" && item.fotoUrl.trim() ? item.fotoUrl.trim() : null;
     return {
       id: item.id || gerarIdUnico(),
       ordem: index + 1,
@@ -853,6 +936,8 @@ function validarESanitizarDadosOrcamento(dados: CriarOrcamentoIdentificacaoInput
       valorUnitario: arredondarMoeda(unit),
       desconto: calc.descontoAplicado,
       valorTotal: calc.valorTotal,
+      custoUnitario: custoRaw,
+      fotoUrl: fotoLimpa,
       pecaId: item.pecaId ?? null,
       estoqueDisponivel: typeof item.estoqueDisponivel === "number" ? item.estoqueDisponivel : null,
     };
